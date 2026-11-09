@@ -15,6 +15,7 @@ Apply this skill only to the DINEX repository. Read the repository `AGENTS.md` f
 - Keep UI components behind a typed, replaceable service/data-access interface. Use realistic mock fixtures. Clearly label mock data/actions; never imply that mock changes are shared, production-persistent, or authoritative.
 - After each frontend module, document it at `docs/modules/<module-name>.md` and update `docs/modules/README.md` with its status and dependencies.
 - Keep `docs/architecture.md`, `docs/development-workflow.md`, `docs/workflow-map.md`, and the root README aligned with accepted project decisions. When a durable workflow or domain decision changes, update this skill too; keep detailed policies in the docs rather than duplicating them here.
+- Whenever a change alters the implemented architecture, persistence, API boundaries, authentication/authorization, deployment, or data ownership, update `docs/architecture.md` in the same change so future developers can understand the current system. Include what exists now, important invariants, operational setup, and what remains mock or planned; do not document only the target architecture.
 
 ## Product-specific invariants
 

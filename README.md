@@ -31,7 +31,7 @@ Staff authentication and account management use local PostgreSQL. Follow [local 
 
 ## Project workflow and architecture
 
-- [Frontend-to-backend handoff](docs/development-workflow.md) — Sahil completes and reviews frontend modules first; backend implementation follows the agreed contracts.
+- [Frontend-to-backend handoff](docs/development-workflow.md) — Sahil owns frontend modules; Aditi owns the backend. PostgreSQL-backed staff authentication is the first backend slice.
 - [Module status and dependencies](docs/modules/README.md)
 - [Architecture blueprint](docs/architecture.md)
 - [Business lifecycle map](docs/workflow-map.md)

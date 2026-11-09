@@ -19,6 +19,22 @@ Petpooja’s public product pages describe connected billing, inventory, CRM, me
 
 The Sahil Next.js frontend is at the repository root (`app/`, `components/`, `lib/`). Staff authentication and user management use local PostgreSQL (`dinex_users`, `dinex_sessions`) with scrypt password hashes and revocable sessions. Other business demo state remains in browser `localStorage`; it is not connected to shared persistence. The earlier [`index.html`](../index.html) and [`app.js`](../app.js) remain as legacy prototype files. Production operations still require shared business-data persistence, server authorization for business modules, contract-driven pricing, five meal-slot service records, fulfillment/acceptance records, multi-kitchen splits, stock movement invariants, payment reversal, concurrent invoice numbering and durable audit. Do not treat browser state as shared or authoritative for multiple operators or financial close. Follow the current run and backend handoff notes in the [root README](../README.md) and [development workflow](development-workflow.md).
 
+### Implemented technical baseline for future development
+
+The currently implemented web stack is Next.js 16 App Router, React 19 and TypeScript. Routes live in root `app/`; development and production builds explicitly select Webpack. Browser UI calls Next.js Route Handlers under `app/api/`; server-only code in `lib/server/` owns the PostgreSQL pool, password hashing, session resolution and authorization. UI components must not connect directly to PostgreSQL.
+
+The local auth schema is in [`db/schema.sql`](../db/schema.sql):
+
+- `dinex_users` stores a normalized unique login username, display name, role, active flag, per-user permission keys, salted scrypt password hash, creator and `auth_version`.
+- `dinex_sessions` stores only a SHA-256 digest of a random opaque session token, the user/version it belongs to, its expiry and timestamps. The browser receives the raw token only in an HttpOnly, SameSite=Strict cookie; production cookies are Secure. Sessions last eight hours.
+- A password change/reset or deactivation increments `auth_version` and removes that user's sessions. The client rechecks its session every 15 seconds and sends a revoked user back to sign-in.
+
+Authentication endpoints are `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/change-password`. Staff administration endpoints are `GET/POST /api/users`, `PATCH /api/users/:id` and `POST /api/users/:id/password`. Route handlers enforce the hierarchy Super Admin > Admin > Manager > Staff. Only Super Admin can create a Super Admin; Admin can create Manager/Staff; Manager can reset Staff passwords; only Super Admin/Admin/Manager can change their own password. Account permissions are stored per user. The current business modules do not yet have API handlers that enforce those grants; their present role-based UI checks are not server authorization.
+
+Local PostgreSQL provisioning, migration, seed usernames and setup are documented in [`local-database.md`](local-database.md). `.env.local` is ignored by Git and contains the generated app `DATABASE_URL`; never commit database credentials. The bootstrap accounts currently share a local-only initial password. Replace this bootstrap flow with invitations/forced rotation before production.
+
+This is the first backend slice only. `lib/store.tsx` continues to keep non-auth business data (menu, hospitals, bills, orders and other demo records) in browser `localStorage`. Future backend work should migrate one module at a time behind its Route Handler/service adapter, preserve the institutional-versus-provider boundary, and update this architecture section in the same change whenever the app's architecture or persistence/security boundaries change.
+
 ## 2. Business and domain boundaries
 
 ### Customer identity
