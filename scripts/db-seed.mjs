@@ -1,0 +1,6 @@
+import {scryptSync,randomBytes} from 'node:crypto';import {Pool} from 'pg';
+if(!process.env.DATABASE_URL){console.error('DATABASE_URL is not set. Add it to .env.local.');process.exit(1)}
+const pool=new Pool({connectionString:process.env.DATABASE_URL});
+const hash=p=>{const salt=randomBytes(16);return `scrypt$${salt.toString('hex')}$${scryptSync(p,salt,64).toString('hex')}`};
+const seeds=[['superadmin','Super Admin','superadmin',[]],['admin','Admin','admin',['technical.view','staff.manage']],['manager','Manager','manager',[]],['billing.staff','Billing Staff','staff',['orders.view','billing.create','payments.record']],['kitchen.staff','Kitchen Staff','staff',['orders.view','orders.update']]];
+try{const {rows}=await pool.query('SELECT count(*)::int AS n FROM dinex_users');if(rows[0].n>0)console.log('DINEX users already exist; seed skipped.');else{for(const [username,name,role,permissions] of seeds)await pool.query('INSERT INTO dinex_users(username,display_name,role,password_hash,permissions) VALUES($1,$2,$3,$4,$5)',[username,name,role,hash('demopsps@'),permissions]);console.log('Created initial staff. Shared initial password: demopsps@');console.log('Logins: superadmin, admin, manager, billing.staff, kitchen.staff')}}catch(e){console.error('Seed failed:',e);process.exitCode=1}finally{await pool.end()}

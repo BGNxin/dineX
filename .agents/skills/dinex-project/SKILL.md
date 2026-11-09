@@ -15,15 +15,16 @@ Apply this skill only to the DINEX repository. Read the repository `AGENTS.md` f
 - Keep UI components behind a typed, replaceable service/data-access interface. Use realistic mock fixtures. Clearly label mock data/actions; never imply that mock changes are shared, production-persistent, or authoritative.
 - After each frontend module, document it at `docs/modules/<module-name>.md` and update `docs/modules/README.md` with its status and dependencies.
 - Keep `docs/architecture.md`, `docs/development-workflow.md`, `docs/workflow-map.md`, and the root README aligned with accepted project decisions. When a durable workflow or domain decision changes, update this skill too; keep detailed policies in the docs rather than duplicating them here.
+- Whenever a change alters the implemented architecture, persistence, API boundaries, authentication/authorization, deployment, or data ownership, update `docs/architecture.md` in the same change so future developers can understand the current system. Include what exists now, important invariants, operational setup, and what remains mock or planned; do not document only the target architecture.
 
 ## Product-specific invariants
 
-- DINEX serves hospital contracts and individual mess customers. Keep hospital and person-based customer journeys distinct while sharing appropriate customer identity and financial interfaces.
+- DINEX owns hospital meal operations and institutional billing. Third-party software owns cloud/online customer accounts, carts and checkout; do not create a DINEX customer-management or customer-login system. Integrate provider-sourced orders only through an agreed contract and external reference.
 - Support five daily meal slots: Tea, Breakfast, Lunch, Evening tea, Dinner. A hospital can have separate service orders per slot and date; a billing period may aggregate eligible slots into one invoice for that hospital.
 - Orders describe requested service; kitchen operations record assignments, preparation, dispatch and delivery acceptance. A service order may be split across cooking centres.
 - Keep requested, confirmed, prepared, dispatched and accepted quantities separate, with revisions and audit details. Do not invent which quantity is billable, refusal/cancellation charges, rate policies, GST math, or payment allocation order. Expose uncertain policies as configurable or mark them pending client confirmation.
 - Invoices, payments, allocations, party balances and stock movements are distinct concepts. Preserve historical financial values; corrections are explicit and traceable.
-- Individual recurring meal plans are optional and generate daily service orders. Do not replace those orders with a single monthly order or assume fixed-fee versus meals-consumed billing.
+- Do not implement individual customer recurring plans in DINEX while customer accounts and online ordering are out of scope. If provider integration is approved, preserve source order references and keep billing rules configurable.
 - Two cooking centres are locations in one business. Keep preparation, dispatch/delivery destination and stock location distinct when the workflow needs them.
 
 ## Frontend quality bar

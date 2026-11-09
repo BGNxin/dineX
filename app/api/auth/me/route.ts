@@ -1,0 +1,2 @@
+import {NextResponse} from 'next/server';import {currentUser,publicUser} from '@/lib/server/auth';import {db} from '@/lib/server/auth';
+export async function GET(){try{const user=await currentUser(db());if(!user)return NextResponse.json({user:null},{status:401,headers:{'Cache-Control':'no-store'}});return NextResponse.json({user:publicUser(user)},{headers:{'Cache-Control':'no-store'}})}catch(e){console.error('Session lookup failed:',e);return NextResponse.json({user:null,error:'Database unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})}}

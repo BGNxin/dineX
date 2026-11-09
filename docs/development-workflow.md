@@ -11,7 +11,7 @@
 - **Aditi owns:** after frontend handoff, backend API/domain implementation, persistence, server-side validation and authorization, transactional rules, migrations, and backend tests/infrastructure.
 - **Together:** agree API/data contracts before they become UI assumptions, review unresolved business policies, accept module handoffs, and resolve integration mismatches.
 
-Do not build backend services while Sahil is establishing the frontend. Aditi may review the domain contract and mark business decisions pending during that phase; those activities do not start backend implementation. Do not let UI code call a future database directly. The service adapter is the seam between frontend modules and the backend.
+The frontend shell is established, and Aditi has started the backend phase with PostgreSQL-backed staff authentication and account management. Continue module-by-module: keep UI code behind route handlers/service adapters, migrate one business module at a time, and preserve unresolved business policies as configurable or pending. Do not treat browser-local demo state as shared or authoritative.
 
 ## End-to-end handoff map
 
@@ -38,7 +38,9 @@ flowchart TD
 
 ### 0. Baseline and shell
 
-Inspect the existing app/docs and keep useful product language or patterns, while avoiding a single-file expansion. Current baseline: `index.html` + `app.js`, demo records and browser `localStorage`. Refactor into clear frontend areas, for example:
+Inspect the existing app/docs and keep useful product language or patterns, while avoiding a single-file expansion. Sahil's Next.js project has been extracted to the repository root: `app/` routes, `components/`, `lib/`, and root Next.js configs. The older `index.html` + `app.js` demo remains as legacy reference. The imported Next.js state provider currently persists demo records in browser `localStorage`; replace/encapsulate it behind an explicit mock service adapter before adding module behavior. Do not treat this browser state as backend persistence.
+
+Keep the existing root folders as the start of a modular structure and organize feature-specific UI and data access without duplicating shell components. If the imported screen layout needs refactoring, use a structure such as:
 
 ```text
 src/
@@ -61,7 +63,7 @@ For each module below, Sahil completes the visible workflow, mock service contra
 | Order | Frontend module | Depends on |
 |---:|---|---|
 | 1 | App shell and dashboard | Shared components, mock adapter |
-| 2 | Customers and hospitals | App shell, customer identity contract |
+| 2 | Hospitals and institutional accounts | App shell, institutional account contract |
 | 3 | Daily orders and quantity revisions | Customers, meal slots, locations |
 | 4 | Kitchen preparation, dispatch and acceptance | Orders, kitchen assignment contract |
 | 5 | Billing and printable invoices | Orders/fulfillment, pending billing policies |
@@ -72,7 +74,7 @@ For each module below, Sahil completes the visible workflow, mock service contra
 | 10 | Basic inventory | Purchases, units, locations, movement model |
 | 11 | Reports and settings | Agreed metrics, filters and role assumptions |
 
-Recurring meal arrangements remain an optional customer conversion. Their UI must distinguish daily service orders from the recurring plan and leave fixed-fee versus consumed-meal billing visibly pending confirmation.
+Cloud/online customer identity, checkout, order history and recurring plans remain with the third-party provider. DINEX may integrate provider-sourced orders after the provider and contract are confirmed; do not implement customer management screens or accounts in this repository.
 
 ### Frontend module acceptance checklist
 
@@ -102,7 +104,7 @@ No frontend view should depend on backend table names. Aditi should implement th
 
 ## Backend phase: Aditi
 
-After frontend acceptance and handoff, Aditi implements backend modules in compatible dependency order. Suggested sequence: customer identity/agreements → menu reference and schedules → service orders/revisions → kitchen fulfillment → billing → payments/party ledgers → suppliers/procurement/receiving → inventory movements → expenses/reports/settings. API, database, authentication and infrastructure belong to this phase; the frontend phase remains mock-backed.
+After frontend acceptance and handoff, Aditi implements backend modules in compatible dependency order. Suggested sequence: institutional accounts/agreements → menu reference and schedules → hospital service orders/revisions → kitchen fulfillment → billing → payments/party ledgers → suppliers/procurement/receiving → inventory movements → expenses/reports/settings. Third-party online-order integration is a separate contract-dependent boundary. API, database, staff authentication and infrastructure belong to the backend phase; the frontend phase remains mock-backed.
 
 Backend acceptance for each module:
 
@@ -136,4 +138,4 @@ Do not finalize business behavior that remains pending. Configure the policy onl
 
 ## Current status
 
-This document defines the collaboration flow; it does not claim the frontend modules are complete. The existing app is still a small static prototype and needs the shell/data-layer refactor before module implementation. See [docs/modules/README.md](modules/README.md) for current module status and dependencies.
+This document defines the collaboration flow; it does not claim the frontend modules are complete. The Next.js frontend is now in the repository root, but it needs local runtime verification, a deliberate mock/service boundary, and module-by-module review before backend integration. See [docs/modules/README.md](modules/README.md) for current module status and dependencies.

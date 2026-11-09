@@ -2,14 +2,14 @@
 
 **Status:** Revised target architecture after the critical domain review  
 **Date:** 9 November 2026  
-**Scope:** Contract hospital catering, individual mess orders, kitchen fulfillment, billing, collections, procurement, expenses and basic inventory.
+**Scope:** Hospital meal operations, institutional billing, kitchen fulfillment, collections, procurement, expenses and basic inventory. Third-party software owns individual online customer ordering/accounts.
 
 ## 1. Architecture verdict and guiding model
 
-Retain the modular monolith, PostgreSQL, responsive web app, REST/OpenAPI, immutable financial source records and location-aware design. Refine the domain before production backend implementation. DINEX has two operating models that share menu, kitchen and financial capabilities but have distinct commercial rules:
+Retain the modular monolith, PostgreSQL, responsive web app, REST/OpenAPI, immutable financial source records and location-aware design. DINEX owns hospital operations and institutional billing; the third-party provider owns individual online customer accounts and checkout:
 
 1. **Contract catering:** customer service agreement → daily meal-slot service orders → quantity confirmation → one or more kitchen assignments → preparation → dispatch → delivery/acceptance → invoice-period aggregation → invoice → payment allocation.
-2. **Individual mess:** one-time order or recurring meal plan → generated daily service orders → fulfillment → one-time or periodic bill → payment/advance.
+2. **Third-party online orders:** customer account and checkout remain external; an agreed integration may pass provider-referenced orders to DINEX operations without creating DINEX customer accounts.
 
 The core concepts are **service** (requested, prepared, dispatched and accepted), **money** (charged, collected, owed or paid) and **resources** (received, transferred, adjusted, consumed or wasted). Orders describe intended service; Kitchen Operations records what happened. Billing snapshots the approved service/rate/tax facts; payments and party ledgers record settlement independently.
 
@@ -17,21 +17,37 @@ Petpooja’s public product pages describe connected billing, inventory, CRM, me
 
 ### Current MVP versus production target
 
-The existing [`index.html`](../index.html) and [`app.js`](../app.js) are a local-first workflow prototype with demo data and browser `localStorage`. They do not yet enforce the following target architecture: shared server persistence, server authorization, contract-driven pricing, meal-slot service records, preparation/dispatch/acceptance records, multi-kitchen splits, stock movement invariants, robust payment reversal, concurrent invoice numbering or durable audit. They must not be treated as the source of truth for multiple operators or financial close. The production architecture below replaces persistence behind a typed API; it does not pretend these backend guarantees already exist in the browser app.
+The Sahil Next.js frontend is at the repository root (`app/`, `components/`, `lib/`). Staff authentication and user management use local PostgreSQL (`dinex_users`, `dinex_sessions`) with scrypt password hashes and revocable sessions. Other business demo state remains in browser `localStorage`; it is not connected to shared persistence. The earlier [`index.html`](../index.html) and [`app.js`](../app.js) remain as legacy prototype files. Production operations still require shared business-data persistence, server authorization for business modules, contract-driven pricing, five meal-slot service records, fulfillment/acceptance records, multi-kitchen splits, stock movement invariants, payment reversal, concurrent invoice numbering and durable audit. Do not treat browser state as shared or authoritative for multiple operators or financial close. Follow the current run and backend handoff notes in the [root README](../README.md) and [development workflow](development-workflow.md).
+
+### Implemented technical baseline for future development
+
+The currently implemented web stack is Next.js 16 App Router, React 19 and TypeScript. Routes live in root `app/`; development and production builds explicitly select Webpack. Browser UI calls Next.js Route Handlers under `app/api/`; server-only code in `lib/server/` owns the PostgreSQL pool, password hashing, session resolution and authorization. UI components must not connect directly to PostgreSQL.
+
+The local auth schema is in [`db/schema.sql`](../db/schema.sql):
+
+- `dinex_users` stores a normalized unique login username, display name, role, active flag, per-user permission keys, salted scrypt password hash, creator and `auth_version`.
+- `dinex_sessions` stores only a SHA-256 digest of a random opaque session token, the user/version it belongs to, its expiry and timestamps. The browser receives the raw token only in an HttpOnly, SameSite=Strict cookie; production cookies are Secure. Sessions last eight hours.
+- A password change/reset or deactivation increments `auth_version` and removes that user's sessions. The client rechecks its session every 15 seconds and sends a revoked user back to sign-in.
+
+Authentication endpoints are `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` and `POST /api/auth/change-password`. Staff administration endpoints are `GET/POST /api/users`, `PATCH /api/users/:id` and `POST /api/users/:id/password`. Route handlers enforce the hierarchy Super Admin > Admin > Manager > Staff. Only Super Admin can create a Super Admin; Admin can create Manager/Staff; Manager can reset Staff passwords; only Super Admin/Admin/Manager can change their own password. Account permissions are stored per user. The current business modules do not yet have API handlers that enforce those grants; their present role-based UI checks are not server authorization.
+
+Local PostgreSQL provisioning, migration, seed usernames and setup are documented in [`local-database.md`](local-database.md). `.env.local` is ignored by Git and contains the generated app `DATABASE_URL`; never commit database credentials. The bootstrap accounts currently share a local-only initial password. Replace this bootstrap flow with invitations/forced rotation before production.
+
+This is the first backend slice only. `lib/store.tsx` continues to keep non-auth business data (menu, hospitals, bills, orders and other demo records) in browser `localStorage`. Future backend work should migrate one module at a time behind its Route Handler/service adapter, preserve the institutional-versus-provider boundary, and update this architecture section in the same change whenever the app's architecture or persistence/security boundaries change.
 
 ## 2. Business and domain boundaries
 
 ### Customer identity
 
-`Customer` is the common billing and relationship identity. A customer has exactly one profile subtype: `IndividualProfile` or `HospitalProfile` initially; additional corporate customer types can be added without creating a new financial identity model. Hospital-specific contacts, GST/address details and service configuration live in profile/related tables. Individual customers can also have an associated hospital as a relationship, which does not change the bill-to identity. An invoice has exactly one `customer_id` as the legally responsible bill-to party.
+DINEX does not own individual customer accounts or online-order identities in the current product scope. A third-party ordering platform manages cloud/online customers and checkout. DINEX may retain operational hospital and contracting-organization records required for institutional meal supply and billing; those are distinct from an online customer portal. Any imported external order must retain its provider reference and agreed source-of-truth boundary. Do not build customer login, cart, order history or a general customer CRM without an explicit scope change.
 
 ### Service agreements and rates
 
-`CustomerServiceAgreement` captures customer-specific service terms: agreement number, effective dates, billing frequency, payment terms, permitted locations/meal slots, default discount, status, and a versioned billable-quantity policy. `CustomerRate` belongs to an agreement (or an explicitly selected individual price list), is effective-dated, and may be scoped by location, meal slot, menu item, portion/service, day type and currency. A service order records the selected agreement/rate and snapshots the rate identifier and value used. Rate updates never rewrite historical order or invoice prices.
+`InstitutionalServiceAgreement` captures hospital/contracting-organization service terms: agreement number, effective dates, billing frequency, payment terms, permitted locations/meal slots, default discount, status, and a versioned billable-quantity policy. `InstitutionalRate` belongs to an agreement, is effective-dated, and may be scoped by location, meal slot, menu item, portion/service, day type and currency. An institutional service order snapshots the selected agreement/rate. Rate updates never rewrite historical order or invoice prices.
 
 ### Service orders and meal-slot grouping
 
-An individual `ServiceOrder` represents one customer, service date and meal slot. It contains one or more item/portion lines. A hospital's Tea, Breakfast, Lunch, Evening tea and Dinner orders for the date are separate service orders. An optional `ServiceDayBatch` groups related orders for a daily overview or operational intake; it is not itself the billable order. Billing-period selection can aggregate eligible orders from many days and meal slots into one hospital invoice.
+An institutional `ServiceOrder` represents one hospital/contracting party, service date and meal slot. It contains one or more item/portion lines. A hospital's Tea, Breakfast, Lunch, Evening tea and Dinner orders for the date are separate service orders. An optional `ServiceDayBatch` groups related orders for a daily overview or operational intake; it is not itself the billable order. Billing-period selection can aggregate eligible orders from many days and meal slots into one hospital invoice. Cloud/online person-based orders remain in the third-party platform; importing them into DINEX requires an agreed provider integration and does not create customer accounts here.
 
 An order line tracks the independent quantities `requested`, `confirmed`, `prepared`, `dispatched`, and `accepted` (all nullable until that milestone occurs). Each value change is a revision/event with actor, timestamp, reason and approval where required. The contract configures a `billable_quantity_basis`: accepted, dispatched, confirmed, or another explicitly approved basis. There is no universal default to infer from the UI. A delivery discrepancy records dispatched versus accepted quantity and reason. A difference after kitchen work starts requires a configured permission/approval; it does not silently replace the original quantity or erase food already prepared.
 
@@ -39,9 +55,9 @@ An order line tracks the independent quantities `requested`, `confirmed`, `prepa
 
 Kitchen Operations is a distinct module. A `KitchenAssignment` links a service order/line and quantity to a preparation location, with assignment history. One order can be split across multiple centres, and reassignment preserves the old allocation and reason. Preparation records, dispatch records and delivery/acceptance records reference the assignment, actor, time, quantities and evidence/notes. The order's intended destination, preparation location, dispatch origin, delivery destination and stock location are different fields/relationships; `location_id` on an order is not the fulfillment model.
 
-### Recurring individual meal plans
+### Recurring meal plans (out of current scope)
 
-An optional `RecurringMealPlan` holds customer, meal slot(s), selected weekdays, start/end dates, effective price/agreement, billing preference, status and skip dates. A scheduled job creates real daily service orders, each with its own fulfillment and quantity history. Generation is idempotent on plan + service date + slot, records its source plan/version, and can be paused or amended prospectively without rewriting existing orders. Fixed monthly charge versus actual meals consumed is a billing policy to confirm; do not model the plan as one giant monthly order.
+Do not build DINEX-managed person-based recurring plans while the third-party platform owns customer identities and online orders. Provider-supported subscriptions may remain external. If the client later approves an institutional recurring schedule, represent it as daily service orders and confirm its billing policy before implementation.
 
 ## 3. Production architecture
 
@@ -51,7 +67,7 @@ Begin with one deployable **modular monolith**: a structured API, one PostgreSQL
 |---|---|
 | Application / Identity & Access | Web UI, sessions, users, role grants, permissions |
 | Organisation | Business, locations, timezone, operating settings |
-| Customer & Agreements | Customer identity/subtypes, contacts, agreements, effective-dated rates |
+| Institutional Accounts & Agreements | Hospital/contracting organization contacts, service agreements, effective-dated rates; online customer identity remains with external provider |
 | Menu | Templates, schedules, entries, hospital-specific menus, publication history and availability overrides |
 | Orders | Service orders/lines, source, quantity revisions, plan generation and order lifecycle |
 | Kitchen Operations | Assignments, preparation, dispatch, delivery, acceptance and discrepancies |
@@ -65,7 +81,7 @@ Begin with one deployable **modular monolith**: a structured API, one PostgreSQL
 
 ### Suggested stack and deployment
 
-- Frontend: React + TypeScript + Vite; typed API client, reusable design system, realistic API-shaped mock data while modules are developed separately.
+- Frontend: Next.js App Router + React + TypeScript; typed API client, reusable design system, realistic API-shaped mock data while modules are developed separately.
 - Backend: NestJS or another structured TypeScript REST framework; OpenAPI contract and runtime input validation.
 - Persistence: PostgreSQL, UUID keys, migrations, foreign keys, check/unique constraints, integer paise for monetary values.
 - Jobs: PostgreSQL-backed queue initially; idempotent work for recurring orders, exports, PDF generation and later notifications. Add Redis only when measured demand merits it.
@@ -250,7 +266,7 @@ Prioritize order-to-delivery-to-invoice accuracy before expanding CRUD breadth. 
 
 | Requirement area | Owning module |
 |---|---|
-| Hospitals, individual customers, rates, contacts | Customer & Agreements |
+| Hospitals/contracting organizations, institutional rates and contacts | Institutional Accounts & Agreements |
 | Meal slots, scheduled and customer-specific menus, public access | Menu |
 | Hospital and individual requests, sources and quantity revisions | Orders |
 | Preparation, split kitchen allocation, dispatch and accepted delivery | Kitchen Operations |
