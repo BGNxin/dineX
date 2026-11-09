@@ -1,296 +1,266 @@
-# DINEX Architecture
+# DINEX Architecture Blueprint
 
-**Status:** Proposed production architecture, paired with a local-first MVP.  
+**Status:** Revised target architecture after the critical domain review  
 **Date:** 9 November 2026  
-**Scope:** Hospital catering, individual meal orders, kitchens, purchasing, billing and basic stock.
+**Scope:** Contract hospital catering, individual mess orders, kitchen fulfillment, billing, collections, procurement, expenses and basic inventory.
 
-## 1. Product direction and reference patterns
+## 1. Architecture verdict and guiding model
 
-DINEX should feel like one coordinated operating system: the team can move from menu and order intake to kitchen execution, billing, purchasing, stock and reporting without copying records between modules. Petpooja publicly describes connected cloud billing, inventory, CRM, menu management, a central-kitchen module, online ordering and reports. BGNx describes RetailB as connecting billing, inventory, purchasing, customers, suppliers, financial records and reporting. DINEX adopts the connected-module principle and the operational visibility those product families emphasize.
+Retain the modular monolith, PostgreSQL, responsive web app, REST/OpenAPI, immutable financial source records and location-aware design. Refine the domain before production backend implementation. DINEX has two operating models that share menu, kitchen and financial capabilities but have distinct commercial rules:
 
-DINEX adapts these patterns to meal-service operations: scheduled menus and five configurable meal slots, hospital quantity confirmation and revisions, kitchen assignment and delivery, periodic hospital billing, one-off individual orders, supplier Udhaar and simple ingredient stock. It does not assume that restaurant table service, a full retail accounting package, automated recipes or every advanced feature in either reference product belongs in the first release.
+1. **Contract catering:** customer service agreement → daily meal-slot service orders → quantity confirmation → one or more kitchen assignments → preparation → dispatch → delivery/acceptance → invoice-period aggregation → invoice → payment allocation.
+2. **Individual mess:** one-time order or recurring meal plan → generated daily service orders → fulfillment → one-time or periodic bill → payment/advance.
 
-Reference pages: [Petpooja POS](https://www.petpooja.com/poss), [Petpooja US product features](https://www.petpooja.com/us/poss), [RetailB by BGNx](https://bgnx.in/product/retailb/), [BGNx RetailB overview](https://bgnx.in/retailb/). These are public product descriptions used for workflow inspiration; they do not imply affiliation or compatibility.
+The core concepts are **service** (requested, prepared, dispatched and accepted), **money** (charged, collected, owed or paid) and **resources** (received, transferred, adjusted, consumed or wasted). Orders describe intended service; Kitchen Operations records what happened. Billing snapshots the approved service/rate/tax facts; payments and party ledgers record settlement independently.
 
-## 2. Architecture goals and constraints
+Petpooja’s public product pages describe connected billing, inventory, CRM, menu, central-kitchen, online-order and reporting functions. BGNx describes RetailB as connecting billing, inventory, purchasing, customers, suppliers, financial records and reporting. DINEX uses the connected-operations pattern, adapted to meal-slot catering, delivery acceptance, hospital agreements and supplier credit. These are public product references, not affiliation or compatibility claims: [Petpooja POS](https://www.petpooja.com/poss), [Petpooja product features](https://www.petpooja.com/us/poss), [RetailB by BGNx](https://bgnx.in/product/retailb/).
 
-- Keep orders, invoices, payments and ledger entries as separate records and lifecycles.
-- Protect financial history: rates and descriptions are snapshotted on invoice lines; corrections use reversals/credit notes, not silent edits.
-- Make day-to-day flows fast for billing and kitchen staff on desktop and phone.
-- Support two cooking centres now and additional locations later, while treating them as locations in one business rather than separate tenants.
-- Keep the initial service deployable and operable by a small team; grow from a modular monolith before considering service extraction.
-- Make reports reproducible from source transactions, with explicit dates, statuses and location filters.
-- Isolate public menu and order submission from private customer prices, account balances and operations.
+### Current MVP versus production target
 
-**Current prototype boundary:** `index.html` and `app.js` use browser-local storage and demo seed data. They demonstrate core screens and CRUD flows but do not provide shared access, server-side permission enforcement, durable backups, transactional financial guarantees, production authentication, authoritative audit history or multi-device synchronization. The production design below is the target for replacing that persistence layer.
+The existing [`index.html`](../index.html) and [`app.js`](../app.js) are a local-first workflow prototype with demo data and browser `localStorage`. They do not yet enforce the following target architecture: shared server persistence, server authorization, contract-driven pricing, meal-slot service records, preparation/dispatch/acceptance records, multi-kitchen splits, stock movement invariants, robust payment reversal, concurrent invoice numbering or durable audit. They must not be treated as the source of truth for multiple operators or financial close. The production architecture below replaces persistence behind a typed API; it does not pretend these backend guarantees already exist in the browser app.
 
-## 3. Recommended system context
+## 2. Business and domain boundaries
+
+### Customer identity
+
+`Customer` is the common billing and relationship identity. A customer has exactly one profile subtype: `IndividualProfile` or `HospitalProfile` initially; additional corporate customer types can be added without creating a new financial identity model. Hospital-specific contacts, GST/address details and service configuration live in profile/related tables. Individual customers can also have an associated hospital as a relationship, which does not change the bill-to identity. An invoice has exactly one `customer_id` as the legally responsible bill-to party.
+
+### Service agreements and rates
+
+`CustomerServiceAgreement` captures customer-specific service terms: agreement number, effective dates, billing frequency, payment terms, permitted locations/meal slots, default discount, status, and a versioned billable-quantity policy. `CustomerRate` belongs to an agreement (or an explicitly selected individual price list), is effective-dated, and may be scoped by location, meal slot, menu item, portion/service, day type and currency. A service order records the selected agreement/rate and snapshots the rate identifier and value used. Rate updates never rewrite historical order or invoice prices.
+
+### Service orders and meal-slot grouping
+
+An individual `ServiceOrder` represents one customer, service date and meal slot. It contains one or more item/portion lines. A hospital's Tea, Breakfast, Lunch, Evening tea and Dinner orders for the date are separate service orders. An optional `ServiceDayBatch` groups related orders for a daily overview or operational intake; it is not itself the billable order. Billing-period selection can aggregate eligible orders from many days and meal slots into one hospital invoice.
+
+An order line tracks the independent quantities `requested`, `confirmed`, `prepared`, `dispatched`, and `accepted` (all nullable until that milestone occurs). Each value change is a revision/event with actor, timestamp, reason and approval where required. The contract configures a `billable_quantity_basis`: accepted, dispatched, confirmed, or another explicitly approved basis. There is no universal default to infer from the UI. A delivery discrepancy records dispatched versus accepted quantity and reason. A difference after kitchen work starts requires a configured permission/approval; it does not silently replace the original quantity or erase food already prepared.
+
+### Kitchen Operations and fulfillment
+
+Kitchen Operations is a distinct module. A `KitchenAssignment` links a service order/line and quantity to a preparation location, with assignment history. One order can be split across multiple centres, and reassignment preserves the old allocation and reason. Preparation records, dispatch records and delivery/acceptance records reference the assignment, actor, time, quantities and evidence/notes. The order's intended destination, preparation location, dispatch origin, delivery destination and stock location are different fields/relationships; `location_id` on an order is not the fulfillment model.
+
+### Recurring individual meal plans
+
+An optional `RecurringMealPlan` holds customer, meal slot(s), selected weekdays, start/end dates, effective price/agreement, billing preference, status and skip dates. A scheduled job creates real daily service orders, each with its own fulfillment and quantity history. Generation is idempotent on plan + service date + slot, records its source plan/version, and can be paused or amended prospectively without rewriting existing orders. Fixed monthly charge versus actual meals consumed is a billing policy to confirm; do not model the plan as one giant monthly order.
+
+## 3. Production architecture
+
+Begin with one deployable **modular monolith**: a structured API, one PostgreSQL database, explicit module ownership and ACID transactions for financial posting. Do not start with microservices. Modules communicate through application services/commands; a module never writes another module's tables directly. Use an outbox for post-commit notifications, reports and document jobs.
+
+| Module | Owns |
+|---|---|
+| Application / Identity & Access | Web UI, sessions, users, role grants, permissions |
+| Organisation | Business, locations, timezone, operating settings |
+| Customer & Agreements | Customer identity/subtypes, contacts, agreements, effective-dated rates |
+| Menu | Templates, schedules, entries, hospital-specific menus, publication history and availability overrides |
+| Orders | Service orders/lines, source, quantity revisions, plan generation and order lifecycle |
+| Kitchen Operations | Assignments, preparation, dispatch, delivery, acceptance and discrepancies |
+| Billing | Billing run/period, invoice aggregation, invoice snapshots, taxes, credit notes and numbering |
+| Payments & Party Ledgers | Receipts, supplier disbursements, allocations, advances, refunds/reversals and party transaction history |
+| Procurement | Suppliers, purchase orders/records and receiving |
+| Inventory | Units/conversions, stock movement journal, transfers, adjustments, wastage and balances projection |
+| Expenses | Expense entries, categories and cash account records |
+| Reporting | Read-only operational, sales, collection, receivable, payable and stock projections |
+| Audit | Server-generated actor/action/entity/reason/change records |
+
+### Suggested stack and deployment
+
+- Frontend: React + TypeScript + Vite; typed API client, reusable design system, realistic API-shaped mock data while modules are developed separately.
+- Backend: NestJS or another structured TypeScript REST framework; OpenAPI contract and runtime input validation.
+- Persistence: PostgreSQL, UUID keys, migrations, foreign keys, check/unique constraints, integer paise for monetary values.
+- Jobs: PostgreSQL-backed queue initially; idempotent work for recurring orders, exports, PDF generation and later notifications. Add Redis only when measured demand merits it.
+- Files: private S3-compatible object store when invoice PDFs and receipt attachments need durable storage.
+- Run stateless API replicas behind TLS load balancing, managed PostgreSQL in a private network, CDN for static assets, encrypted backups, structured logs, metrics and error tracking. Separate dev/staging/prod data and secrets.
+
+## 4. Service fulfillment lifecycle
 
 ```mermaid
 flowchart LR
-  Staff[Owners and staff] --> Web[Responsive DINEX web app]
-  Public[Customers] --> PublicWeb[Public menu and order page]
-  Web --> API[DINEX application API]
-  PublicWeb --> API
-  API --> DB[(PostgreSQL)]
-  API --> Files[Private object storage: invoice PDFs and attachments]
-  API --> Jobs[Background job runner]
-  Jobs --> DB
-  Jobs --> Mail[Email / messaging adapter, later]
-  API --> Audit[Audit event records]
+  Agreement[Service agreement and rates] --> Request[Meal-slot service order]
+  Request --> Confirm[Quantity confirmation and revision]
+  Confirm --> Assign[Kitchen assignment: one or more centres]
+  Assign --> Prepare[Preparation records]
+  Prepare --> Dispatch[Dispatch records]
+  Dispatch --> Accept[Delivery and accepted quantity]
+  Accept --> Discrepancy{Discrepancy?}
+  Discrepancy -->|No| Eligible[Eligible service line]
+  Discrepancy -->|Yes| Review[Reason and approval]
+  Review --> Eligible
+  Eligible --> Run[Billing-period run]
+  Run --> Invoice[Finalized invoice snapshot]
+  Invoice --> Allocation[Payment allocation]
+  Allocation --> Ledger[Party ledger and reports]
 ```
 
-The browser is a presentation client, not a trusted financial authority. The API validates permissions, workflow transitions and amounts. PostgreSQL is the source of truth. A job runner handles exports, statement/PDF generation and future notifications without delaying order entry. External payments and WhatsApp are deferred until a provider and reconciliation workflow are selected.
+Suggested order state history: Draft → Submitted → Confirmed → In preparation → Dispatched → Delivered/Accepted → Completed, with explicit Rejected/Cancelled terminal states. These states do not replace per-line quantity milestones. The server enforces allowed transitions and captures who/when/reason. The customer agreement policy controls quantity-change cutoff, billable basis, discrepancy approval and late cancellation treatment. Until those terms are confirmed, configure policies and require a finance/owner decision at invoice preview; never silently choose a billable quantity.
 
-## 4. Application architecture
+## 5. Billing and money invariants
 
-Start with a **modular monolith**: one deployable API and one relational database, with enforced module ownership and explicit application interfaces. This is simpler to deploy than microservices and preserves transactional integrity across invoice/payment operations. Keep module code organized so a high-volume or independently operated capability can be extracted later if evidence supports it.
+### Billing-period aggregation versus invoice
 
-### Suggested production stack
+`BillingRun` selects completed/eligible service lines for one bill-to customer and a period, validates agreement/rates/quantity basis, presents exceptions and creates invoice lines. A hospital invoice may contain multiple dates and meal slots. Multiple-hospital consolidated **reporting** is supported. Consolidated **invoicing** across multiple customers is prohibited unless an explicit legal bill-to/payer relationship and allocation rules exist; a normal invoice has one customer. A run records included/excluded source lines and the rule/version used so it can be explained later.
 
-- **Web:** TypeScript, React, Vite; responsive component system and typed API client. Keep forms, tables and role-aware navigation consistent. Server-derived permissions control actions.
-- **API:** TypeScript with NestJS (or an equivalent structured Node framework), REST/JSON, OpenAPI contract, schema validation at every boundary.
-- **Data:** PostgreSQL, migrations in source control, UUID primary keys, integer paise for monetary amounts, explicit `numeric` where calculations require it, foreign keys and unique constraints.
-- **Jobs/cache:** PostgreSQL-backed job queue initially; Redis only when measured workload or concurrency makes it useful. Jobs are idempotent and retryable.
-- **Files:** S3-compatible private object storage for receipts and generated PDFs; signed access URLs and retention rules.
-- **Operations:** Docker images, managed PostgreSQL, TLS reverse proxy, CI checks, centralized structured logs, error tracking, metrics and automated encrypted backups.
+### Invoice immutability and corrections
 
-These are recommended implementation choices, not prerequisites for the current static MVP.
+Invoice draft is editable. Finalization locks customer identity/address snapshot, service period, source service lines, descriptions, billable quantities, unit rates, discounts, tax basis/rate/amount, rounding policy, totals, due date, agreement/rate references, actor/time and unique invoice number. Finalized financial values are immutable. Corrections are separate credit notes, debit adjustments or cancellation/reversal records with reason, actor and reference to the original; no hard delete or in-place rewrite.
 
-### Module boundaries
+Invoice numbering uses a database sequence/locked numbering row scoped by business (and, if required, fiscal year/series) in the same finalization transaction. A unique constraint is the last defense against concurrent duplicates. Draft number reservation is avoided unless there is a defined gap policy.
 
-| Module | Owns | Must not own |
-|---|---|---|
-| Identity & Access | Users, roles, permission grants, sessions | Business transaction rules |
-| Organisation | Business profile, locations, operational settings | Customer balances |
-| Customer | Hospitals, individual customers, contacts, effective-dated rates | Invoices and payments |
-| Menu | Meal slots, items, schedules, availability, public projection | Ingredient stock |
-| Orders | Order header/lines, source, revisions, assignments, fulfillment | Invoice balance/payment state |
-| Billing | Invoice, invoice lines, tax snapshots, credit notes, numbering | Order lifecycle |
-| Payments & Ledger | Customer/supplier payment, allocation, append-only ledger entries | Editable balance fields |
-| Procurement | Suppliers, purchases, supplier payment allocation | Customer receivables |
-| Expenses | Expense, category, cash account | Purchase lines |
-| Inventory | Ingredients, units, location balance and movement journal | Sellable menu price |
-| Reporting | Read-only projections and exports | Authoritative transaction writes |
-| Audit | Actor, action, entity, change metadata | Business state ownership |
+### Payments, allocations and party ledger
 
-Modules call one another through application services/commands. No module writes another module's tables directly. Cross-module work that needs atomicity uses an application-layer transaction and domain service; noncritical side effects use an outbox event.
+A payment is independent of invoices. One customer payment can allocate to multiple invoices, and one invoice can receive multiple allocations. Validation occurs in a serializable/locked transaction so allocations cannot exceed payment unallocated amount or invoice outstanding amount. Example: ₹20,000 to invoice A + ₹20,000 to invoice B from one ₹40,000 payment leaves ₹10,000 due on a ₹30,000 invoice B. The remainder may remain unallocated as customer advance/credit. Support duplicate reference checks, controlled method correction, reversal, refunds and payment cancellation as compensating transactions. Do not make invoice status the financial source of truth; derive settlement state from invoice amount, credit notes and active allocations.
 
-## 5. Core business flows
+The initial ledger is a **party receivable/payable subledger and transaction history**, not a full double-entry general ledger or accounting ERP. Invoice finalization, payment allocation, supplier purchase, disbursement, refund and reversal create immutable linked entries. Customer and supplier balances are derived or cached as rebuildable projections, never independently edited. Preserve the source transaction key and enforce idempotency to prevent duplicate ledger posting.
 
-### Hospital meal service
+Centralize all authoritative money math in a tested billing domain service. Store payable amounts as integer paise; rates/quantities may be decimal with defined precision. Define currency, quantity precision, whether tax is computed per line or invoice, discount ordering, tax-on-discount basis, half-up/half-even rounding and whether rounding occurs per line or invoice. Do not let frontend totals become authoritative. Configure GST only after accountant confirmation.
 
-1. An authorized operator creates an order for a hospital, service date, meal slot, location and requested quantity.
-2. Quantity confirmation creates a revision record with before/after values, actor, timestamp and reason. Confirmed/final quantities remain explicit.
-3. Kitchen work moves through controlled states, such as Submitted → Confirmed → In preparation → Dispatched → Delivered → Completed. Individual orders may use a shorter path. Cancellation/rejection are explicit terminal states.
-4. Billing selects completed/eligible service lines over the hospital billing period, snapshots name, quantity, unit rate, discount and tax, then finalizes a uniquely numbered invoice.
-5. Payments are separate records, allocated to one or more invoices. A payment may remain unapplied as customer credit.
-6. Ledger entries and reporting projections update in the same database transaction as the source financial operation.
+## 6. Procurement and inventory model
 
-### Individual order
+Purchasing distinguishes purchase/order quantities from received quantities. `Purchase`/`PurchaseLine` records supplier intent, unit, price and receiving location; `GoodsReceipt`/`GoodsReceiptLine` records actual accepted quantities and discrepancies. Only posted receipts create stock-in movements. A purchase can be split across two kitchens through receipts or transfers.
 
-Staff or public intake creates an individual order with a source marker (staff, phone, WhatsApp, public menu, other). Public submissions default to Pending approval. Staff confirmation validates availability, customer details, service slot, delivery location and price snapshot before acceptance. Order status and payment status are independent.
+Inventory is a movement journal, not an editable number:
 
-### Supplier purchase
+| Entity | Purpose |
+|---|---|
+| `ingredients`, `units_of_measure` | Ingredient master, base units and conversions |
+| `stock_movements` | Immutable signed base-unit movement with source, actor, time, location and reason |
+| `stock_transfers`, `stock_transfer_lines` | Paired issue/receipt between location stock accounts; in-transit state if needed |
+| `stock_adjustments`, `stock_adjustment_lines` | Count correction, damage or wastage with approval and reason |
+| `stock_balances` | Rebuildable projection keyed by ingredient + location + stock status |
 
-A purchase records supplier, receiving location, lines, units, rates, tax and paid amount. It creates a payable for the unpaid portion and stock-in movements for stocked ingredients. Supplier payments are separately recorded and allocated. The supplier balance is reconstructed from purchases, payments, advances and approved adjustments.
+Every movement stores original transaction quantity/unit and conversion factor/version plus normalized base quantity. Track receipts, transfers, adjustments, wastage and (later) consumption as distinct movement reasons. A movement reversal is a new compensating movement. A physical count creates an adjustment workflow, not direct balance edits. Start without recipes/automatic ingredient consumption; add only after stock receiving and transfers are dependable.
 
-### Public menu
+## 7. Menu scheduling and public ordering
 
-The public endpoint returns only published menu items, availability, public prices when enabled, meal slot and schedule. It never serializes internal rates, customer information or account data. Order submission is rate-limited, validated and requires staff approval by default until the business confirms a different policy.
+Separate reusable `MenuTemplate`, dated `MenuSchedule`, date/weekday-specific `MenuEntry`, publication version/history, and temporary `AvailabilityOverride`. Entries reference meal slot, sellable item, portion/service and optionally customer group/customer/agreement. Hospital-specific menus can coexist with general mess menus. Publishing snapshots the menu version customers could see; changing a future schedule or current availability does not rewrite historical orders. Public projection returns only published menu, allowed public price and availability; it never exposes internal hospital rates or account data. Public orders are rate-limited and default to Pending staff approval until business policy says otherwise.
 
-## 6. Data model proposal
+## 8. Core schema proposal
 
-Every business-owned record carries `business_id`; location-dependent records also carry `location_id`. Use foreign keys and check constraints; do not store independently editable customer/supplier balance fields.
+All records are scoped to `business_id`; operational records carry relevant locations via relationships. Use soft deactivation for reference records, not hard deletion of referenced business/financial records.
 
 ```mermaid
 erDiagram
-  BUSINESS ||--o{ LOCATION : operates
-  BUSINESS ||--o{ USER : employs
-  HOSPITAL ||--o{ CUSTOMER_RATE : agrees
-  CUSTOMER ||--o{ CUSTOMER_RATE : agrees
-  LOCATION ||--o{ MENU : serves
-  MENU ||--o{ MENU_ENTRY : contains
-  MENU_ITEM ||--o{ MENU_ENTRY : listed
-  HOSPITAL ||--o{ ORDER : places
-  CUSTOMER ||--o{ ORDER : places
-  LOCATION ||--o{ ORDER : prepares
-  ORDER ||--|{ ORDER_LINE : contains
-  ORDER_LINE ||--o{ ORDER_REVISION : revises
-  ORDER ||--o{ INVOICE_LINE : billed
-  INVOICE ||--|{ INVOICE_LINE : contains
-  CUSTOMER ||--o{ INVOICE : receives
-  INVOICE ||--o{ PAYMENT_ALLOCATION : settled_by
+  BUSINESS ||--o{ LOCATION : owns
+  BUSINESS ||--o{ CUSTOMER : serves
+  CUSTOMER ||--o| HOSPITAL_PROFILE : subtype
+  CUSTOMER ||--o| INDIVIDUAL_PROFILE : subtype
+  CUSTOMER ||--o{ CUSTOMER_CONTACT : has
+  CUSTOMER ||--o{ SERVICE_AGREEMENT : signs
+  SERVICE_AGREEMENT ||--o{ CUSTOMER_RATE : prices
+  CUSTOMER ||--o{ RECURRING_MEAL_PLAN : subscribes
+  RECURRING_MEAL_PLAN ||--o{ SERVICE_ORDER : generates
+  CUSTOMER ||--o{ SERVICE_ORDER : requests
+  SERVICE_ORDER ||--|{ SERVICE_ORDER_LINE : includes
+  SERVICE_ORDER ||--o{ QUANTITY_REVISION : changes
+  SERVICE_ORDER_LINE ||--o{ KITCHEN_ASSIGNMENT : fulfills
+  KITCHEN_ASSIGNMENT ||--o{ PREPARATION_RECORD : prepares
+  KITCHEN_ASSIGNMENT ||--o{ DISPATCH_RECORD : dispatches
+  DISPATCH_RECORD ||--o{ DELIVERY_RECORD : accepts
+  CUSTOMER ||--o{ BILLING_RUN : billed
+  BILLING_RUN ||--o{ INVOICE : produces
+  INVOICE ||--|{ INVOICE_LINE : snapshots
   PAYMENT ||--o{ PAYMENT_ALLOCATION : allocates
-  SUPPLIER ||--o{ PURCHASE : supplies
-  PURCHASE ||--|{ PURCHASE_LINE : contains
-  SUPPLIER ||--o{ SUPPLIER_PAYMENT : receives
+  INVOICE ||--o{ PAYMENT_ALLOCATION : settles
+  SUPPLIER ||--o{ PURCHASE : receives
+  PURCHASE ||--o{ GOODS_RECEIPT : fulfilled
+  GOODS_RECEIPT ||--o{ STOCK_MOVEMENT : posts
   INGREDIENT ||--o{ STOCK_MOVEMENT : moves
-  LOCATION ||--o{ STOCK_MOVEMENT : stores
+  LOCATION ||--o{ STOCK_MOVEMENT : holds
+  STOCK_TRANSFER ||--|{ STOCK_MOVEMENT : posts
+  CUSTOMER ||--o{ PARTY_LEDGER_ENTRY : activity
+  SUPPLIER ||--o{ PARTY_LEDGER_ENTRY : activity
 ```
 
-### Important tables and constraints
+Core tables: `businesses`, `locations`, `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `customers`, `hospital_profiles`, `individual_profiles`, `customer_contacts`, `customer_service_agreements`, `customer_rates`, `recurring_meal_plans`, `plan_skip_dates`, `meal_slots`, `menu_items`, `menu_templates`, `menu_schedules`, `menu_entries`, `menu_publications`, `availability_overrides`, `service_day_batches`, `service_orders`, `service_order_lines`, `order_quantity_revisions`, `order_status_history`, `kitchen_assignments`, `preparation_records`, `dispatch_records`, `delivery_records`, `delivery_discrepancies`, `billing_runs`, `invoices`, `invoice_lines`, `invoice_tax_lines`, `invoice_adjustments`, `credit_notes`, `invoice_number_sequences`, `payments`, `payment_allocations`, `refunds`, `suppliers`, `purchases`, `purchase_lines`, `goods_receipts`, `goods_receipt_lines`, `supplier_payments`, `supplier_payment_allocations`, `party_ledger_entries`, `ingredients`, `units_of_measure`, `unit_conversions`, `stock_movements`, `stock_transfers`, `stock_adjustments`, `stock_balances`, `expenses`, `expense_categories`, `audit_events`, and `outbox_events`.
 
-- `businesses`, `locations`, `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `audit_events`.
-- `hospitals`, `customers`, `customer_contacts`, `customer_rates` (effective date range, meal/service scope, currency).
-- `meal_slots` (seed Tea, Breakfast, Lunch, Evening tea, Dinner; configurable and ordered), `menu_items`, `menus`, `menu_entries`, `item_availability`.
-- `orders`, `order_lines`, `order_revisions`, `order_status_history`, `delivery_records`; line-level quantities (`requested`, `confirmed`, `prepared`, `dispatched`, `delivered`) remain separately nullable where applicable.
-- `invoices`, `invoice_lines`, `invoice_tax_lines`, `invoice_adjustments`, `invoice_number_sequences`, `credit_notes`. Finalized lines hold description, quantity, unit rate, discount, tax basis/rate/amount and totals as a historical snapshot.
-- `payments`, `payment_allocations`, `ledger_entries`; unique provider/reference key where applicable; payment allocations cannot exceed payment unallocated amount or invoice outstanding amount.
-- `suppliers`, `purchases`, `purchase_lines`, `supplier_payments`, `supplier_payment_allocations`, `supplier_ledger_entries`.
-- `expenses`, `expense_categories`, `cash_accounts`.
-- `ingredients`, `units_of_measure`, `stock_movements`, optional `stock_balances` projection. Movement records are authoritative; balance rows are rebuildable.
+Every mutable operational record includes created/updated actor/time and optimistic version. Finalized records include finalizer/time and source snapshots. Important uniqueness includes customer/business external identifiers where present, recurring plan + service date + slot generation key, payment provider/reference when supplied, and business + invoice series + invoice number. Use foreign keys and check constraints for nonnegative quantities/amounts and valid effective date ranges.
 
-Use `created_at`, `updated_at`, `created_by`, and optimistic `version` on mutable operational entities. Financial source records also include `finalized_at`, `finalized_by`, status and reversal references. Avoid hard deletion of finalized financial records. Store amounts in integer paise in the API/database where practical; define rounding and tax calculation rules centrally. Confirm GST treatment and rounding with the client's accountant before production tax configuration.
+## 9. API and frontend contracts
 
-### Ledger model
+Version REST endpoints under `/api/v1`, publish OpenAPI schemas, validate input at the boundary, use cursor pagination and idempotency keys for retryable writes. Query endpoints are read projections; mutation endpoints express business intent rather than generic table CRUD.
 
-Ledger entries are append-only, signed or debit/credit records linked to their source transaction and party. Customer invoice finalization debits receivables; payment allocation credits receivables; credit notes/reversals create linked entries. Supplier credit purchase increases payable; supplier payment reduces payable. A running balance is computed by date/reference or materialized as a rebuildable projection. Enforce uniqueness on source transaction + ledger type to prevent duplicate posting.
-
-## 7. API shape
-
-Version endpoints under `/api/v1`. Use authenticated REST commands for writes and paginated query endpoints for lists. Return typed errors and use idempotency keys for operations that clients may retry.
-
-| Area | Example endpoints |
+| Capability | Example commands/queries |
 |---|---|
-| Auth/users | `POST /auth/session`, `GET /me`, `GET/POST /users`, `PUT /users/{id}/roles` |
-| Hospitals/customers | `GET/POST /hospitals`, `GET/POST /customers`, `POST /customers/{id}/rates` |
-| Menu | `GET /public/menu?date=...`, `GET/POST /menus`, `POST /menus/{id}/publish`, `PATCH /menu-items/{id}/availability` |
-| Orders | `GET/POST /orders`, `POST /orders/{id}/confirm`, `POST /orders/{id}/revisions`, `POST /orders/{id}/transition`, `POST /public/orders` |
-| Billing | `GET/POST /invoices`, `POST /invoices/from-orders`, `POST /invoices/{id}/finalize`, `POST /invoices/{id}/credit-notes`, `GET /invoices/{id}/print` |
-| Payments | `GET/POST /payments`, `POST /payments/{id}/allocations`, `GET /customers/{id}/ledger` |
-| Procurement | `GET/POST /suppliers`, `GET/POST /purchases`, `POST /supplier-payments`, `GET /suppliers/{id}/ledger` |
-| Expenses/stock | `GET/POST /expenses`, `GET/POST /ingredients`, `POST /stock-adjustments`, `GET /stock-movements` |
-| Reports | `GET /reports/sales`, `/reports/collections`, `/reports/receivables`, `/reports/payables`, `/reports/stock` |
+| Customer/agreement | `POST /customers`, `/customers/{id}/agreements`, `/agreements/{id}/rates` |
+| Menu | `POST /menu-schedules`, `/menu-schedules/{id}/publish`; `GET /public/menu?date=...&customerGroup=...` |
+| Service | `POST /service-orders`, `/service-orders/{id}/confirm-quantities`, `/service-orders/{id}/revisions` |
+| Kitchen | `POST /service-orders/{id}/assignments`, `/assignments/{id}/preparations`, `/dispatches`, `/deliveries` |
+| Billing | `POST /billing-runs`, `/billing-runs/{id}/preview`, `/billing-runs/{id}/finalize`, `/invoices/{id}/credit-notes` |
+| Payments | `POST /payments`, `/payments/{id}/allocations`, `/payments/{id}/refunds`, `GET /customers/{id}/ledger` |
+| Procurement/stock | `POST /purchases`, `/purchases/{id}/receipts`, `/stock-transfers`, `/stock-adjustments`, `GET /stock-balances` |
+| Reports | `GET /reports/sales`, `/reports/meal-quantities`, `/reports/receivables`, `/reports/payables`, `/reports/stock` |
 
-List APIs require `limit` and cursor pagination, plus validated filters for date, location, customer, status and meal slot. Reporting definitions and timezone use the configured business timezone. Invoice finalization, payment allocation and purchase posting execute as ACID transactions. Outbox events publish PDF/report jobs only after commit.
+Frontend modules use API-shaped TypeScript types and a replaceable repository/client interface. They must not access database assumptions directly. While backend work is separate, mock adapters return the same response types and realistic fixtures (multiple meal slots, split kitchen assignments, quantity discrepancy, partial payment, unallocated advance, unit conversion). Keep mock-only behavior visibly identified and swappable by configuration; do not create a second frontend financial rules engine.
 
-## 8. Authorization, privacy and audit
+## 10. Security, staff permissions and audit
 
-- Use secure server-managed sessions or short-lived access tokens with rotating refresh tokens; protect cookies with `HttpOnly`, `Secure`, and appropriate `SameSite` settings.
-- Enforce permission checks in the API for every query and command, scoped by business and allowed location. UI visibility is a convenience only.
-- Define permissions by action (view/create/edit/confirm/finalize/cancel/allocate/manage users/reports/stock), not only role labels. Seed Owner/Admin, Billing, Order Entry, Kitchen and Purchase/Stock roles as editable role templates.
-- Keep public menu queries separate from staff API projections. Rate-limit and validate public order forms, prevent price tampering by server-side menu/rate lookup, and require approval before acceptance.
-- Audit invoice finalization/cancellation, payment creation/allocation, order quantity changes, menu publication, purchases, stock adjustments and role changes with actor, timestamp, entity ID, reason and before/after summary. Avoid logging secrets or unnecessary personal data.
-- Encrypt transport and managed storage, protect backups, use least-privilege service credentials, and define data retention and access review.
+Use server-managed secure sessions or short-lived tokens with rotation. Authorize every API action on the server with business and allowed-location scope. UI-hidden buttons are not controls. Role templates (Owner, Billing, Order Entry, Kitchen, Purchase/Stock) are configurable grants, not hard-coded authority. Permissions distinguish `order.create`, `quantity.confirm`, `quantity.override_after_preparation`, `kitchen.prepare`, `dispatch.record`, `delivery.accept`, `invoice.preview`, `invoice.finalize`, `invoice.credit_note`, `payment.record`, `payment.allocate`, `payment.reverse`, `purchase.receive`, `stock.transfer`, `stock.adjust`, `expense.record`, `report.view`, and `user.manage`.
 
-## 9. Performance and scaling
+Suggested default boundaries: Kitchen can see assigned work and record preparation/dispatch; it cannot finalize invoices or record money. Billing can create/preview invoices and record/allocate payments but cannot silently alter finalized invoices. Purchase staff can record purchases/receipts and propose stock adjustments. Owner-level correction authority creates reversals/credit notes and requires reason; it never erases history. Exact grants remain configurable.
 
-Start with one stateless API deployment and managed PostgreSQL. Add a CDN for static web assets and public menu caching. Use indexes for `(business_id, service_date)`, `(business_id, status, service_date)`, `(business_id, customer_id, invoice_date)`, `(business_id, supplier_id, purchase_date)`, and foreign-key joins. Add indexes only from query plans and observed workload.
+The backend emits audit events within the transaction for quantity revisions, assignment changes, preparation/dispatch/delivery discrepancies, billing finalization/corrections, payment allocation/reversal, purchase receiving, stock adjustment/transfer, menu publication and permission changes. Capture actor, timestamp, entity, action, reason and before/after summary. Avoid secrets and unnecessary personal data in logs. Public menu/order endpoints are isolated, price-validated server-side and rate-limited.
 
-Use cursor pagination for operational lists, server-side filtering, short transactions, connection pooling and background generation for large reports/PDFs. Cache only derived or public-safe data with clear invalidation. Track query latency, slow queries, queue age, error rates and database capacity. Partition high-volume audit/ledger tables by time only when actual volume warrants it. Read replicas are a later option for reporting pressure; preserve primary reads for financial writes. Extract a module into a service only when scaling, ownership or availability constraints justify the distributed transaction and operations cost.
+## 11. Reliability, scale and operations
 
-## 10. Reliability and recovery
+Begin with one stateless API fleet, one managed PostgreSQL primary, CDN/static hosting, private object storage and a job worker. Index business and time/location access paths such as `(business_id, service_date, meal_slot)`, `(business_id, status, service_date)`, `(business_id, customer_id, invoice_date)`, `(business_id, agreement_id, effective_from)`, and `(business_id, ingredient_id, location_id, occurred_at)`. Add indexes from observed query plans. Use pooling, short write transactions and asynchronous PDF/report generation. Cache only public-safe/read projections with explicit invalidation. Reporting replicas or time partitioning are later options after measured load. Extract services only for demonstrated scaling, team ownership or availability needs.
 
-- Managed PostgreSQL with point-in-time recovery and encrypted daily backups; choose retention and recovery objectives with the business.
-- Run restore drills, not just backup jobs. Document RPO/RTO and operational ownership.
-- Apply forward-only migrations through deployment automation, with rollback/compatibility strategy for schema changes.
-- Make background jobs idempotent; keep retry/dead-letter visibility and reprocessing controls.
-- Monitor application health, database saturation, job failures, storage growth and public-order errors. Alert on backup failure and abnormal payment/invoice posting failures.
+Use encrypted managed backups with point-in-time recovery, set RPO/RTO with owners and perform restore drills. Apply forward migrations through CI, preserve rollback compatibility and promote the same artifact from staging to production. Monitor API latency/errors, DB saturation/locks, queue age/retries, invoice/payment posting failures, storage, and backup/restore status. Background tasks are idempotent and reprocessable. Offline support starts with queueing order requests as unconfirmed drafts; financial writes remain online and server-confirmed, avoiding multi-device financial conflict resolution.
 
-## 11. Deployment layout
+## 12. Non-functional and financial integrity targets
 
-```mermaid
-flowchart TB
-  Browser[Staff browser / public browser] --> CDN[CDN + TLS]
-  CDN --> Web[Static web application]
-  CDN --> LB[HTTPS load balancer]
-  LB --> API1[DINEX API instance]
-  LB --> API2[DINEX API instance]
-  API1 --> Pool[Connection pool]
-  API2 --> Pool
-  Pool --> PG[(Managed PostgreSQL, private network)]
-  API1 --> Obj[Private object storage]
-  API2 --> Obj
-  Worker[Background worker] --> PG
-  Worker --> Obj
-  API1 --> Obs[Logs, metrics, error tracking]
-  Worker --> Obs
-```
+- Responsive keyboard-accessible forms and operational screens; clear validation and discrepancy states.
+- Typical API/list response p95 target under 500 ms at expected load, excluding exports; confirm actual load and availability target.
+- Financial writes are ACID; no over-allocation, duplicate invoice number or duplicate plan-generated daily order.
+- Finalized invoices, payment events and stock movements are immutable; corrections are linked compensating records.
+- Data export supports date, customer, location and status filters; statement/invoice PDF uses stored snapshots.
+- Recovery objectives and retention are explicitly approved; backups are restore-tested.
 
-Use separate development, staging and production environments with separate credentials/data. CI should lint/type-check, run unit/integration/financial integrity tests, scan dependencies, build immutable artifacts and run migration checks. Promote the same artifact to production after staging. The production release must include backup restore and access-control verification.
+Must-test financial/service scenarios before production: partial and multi-invoice payment allocations; advance then later allocation; payment reversal/refund; partial receipt and supplier payable; prepared 120 versus accepted 105 under each configured billable basis; change after prep starts; one service order split across two kitchens; kitchen reassignment; a rate changing between service periods without changing history; concurrent invoice finalization; duplicate recurring plan generation; purchase in cases converted to kg; transfer and wastage movements balancing by location; customer ledger recomputation.
 
-## 12. Non-functional targets to confirm
+## 13. Decisions and open business questions
 
-| Concern | Initial target |
+Architecture can model choices, but the system must not invent commercial policy. Resolve these before enabling production billing/fulfillment behavior:
+
+1. **Billable quantity:** confirmed, prepared, dispatched or actually delivered/accepted? What happens when food was prepared but rejected?
+2. **Hospital agreements:** fixed meal rates or rates by meal/day/location/portion? What cutoffs and notice apply to rate changes?
+3. **Kitchen allocation:** can one slot's quantity be split across centres, and who approves reassignment?
+4. **Individual plans:** fixed monthly charge or charge on meals consumed? Are skip dates and meal cancellations allowed, and until when?
+5. **Stock ownership:** separate stock by kitchen or shared/in-transit stock? Who confirms receipt, wastage and transfers?
+6. **Billing:** daily/weekly/monthly per customer; are consolidated requests reports only or a legal payer arrangement? What GST/tax rules and rounding does the accountant approve?
+7. **Payments:** allocation order, advances, refund approval, duplicate reference policy and supplier payment practice?
+8. **Public menu/order:** show prices? Which customer-specific menus are public? Is every public order staff-approved?
+
+Keep these as configurable/versioned policy records with no silent default where the decision changes amount or liability. Demo data is not a business policy.
+
+## 14. Delivery roadmap
+
+1. App foundation and contracts: shell, design system, API-shaped types, mock adapter and CI.
+2. Customer identity, hospital profile, contacts, service agreements, rates and locations.
+3. Menu templates, dated schedules, customer-specific entries and publication history.
+4. Service orders, line quantities, revisions and recurring-plan generation.
+5. Kitchen Operations: split assignments, preparation, dispatch, delivery and discrepancy approval.
+6. Billing runs, quantity/rate snapshot, invoice finalization, sequence concurrency and credit notes.
+7. Payments, multi-invoice allocations, advances, refunds/reversals and party subledgers.
+8. Purchases, goods receiving, supplier credit, expenses, stock conversions/transfers/adjustments.
+9. Reports, imports from existing spreadsheets/notebooks, notifications and offline draft order capture.
+
+Prioritize order-to-delivery-to-invoice accuracy before expanding CRUD breadth. Import is a controlled, previewable process with field mapping, duplicate detection, validation report and source-file/audit reference. Keep full accounting, recipe costing, automated consumption and microservices out of the initial scope.
+
+## 15. Requirement traceability
+
+| Requirement area | Owning module |
 |---|---|
-| Usability | Common order and payment entry flows complete quickly on phone and desktop |
-| Availability | Set an agreed target; begin with managed database and health monitoring |
-| Performance | Typical operational list/API response p95 under 500 ms at expected load, excluding exports |
-| Integrity | ACID financial posting, unique invoice numbers, no over-allocation, immutable finalized invoices |
-| Recovery | Set business-approved RPO/RTO; verify with recurring restore drills |
-| Scale | Support additional kitchens, staff, customers and order volume through location/business indexes and stateless API replicas |
-| Accessibility | Keyboard-operable forms, readable contrast, labels and errors announced to assistive technology |
-| Export | CSV/XLSX-compatible data extracts with date/location scope; PDF invoice and statement output |
+| Hospitals, individual customers, rates, contacts | Customer & Agreements |
+| Meal slots, scheduled and customer-specific menus, public access | Menu |
+| Hospital and individual requests, sources and quantity revisions | Orders |
+| Preparation, split kitchen allocation, dispatch and accepted delivery | Kitchen Operations |
+| Period aggregation, taxes, discounts, invoice printing/corrections | Billing |
+| Partial payments, advances, refunds, allocation, customer balances | Payments & Party Ledgers |
+| Supplier credit, purchases, receiving and payable balance | Procurement + Payments & Party Ledgers |
+| Expenses/petty cash | Expenses |
+| Ingredients, receipts, transfers, adjustments, low-stock views | Inventory |
+| Users, permissions, action history | Identity & Access + Audit |
+| Dashboards and operational/financial reports | Reporting |
+| Multiple kitchens, assignments and per-location stock | Organisation + Kitchen Operations + Inventory |
 
-Targets are proposals until traffic, operating hours and recovery expectations are confirmed.
-
-## 13. Architecture decision records
-
-### ADR-001: Modular monolith first
-
-**Decision:** One API/database deployment, organized around bounded business modules.  
-**Reason:** The team and workflows need reliable transactions across billing and ledgers; microservices would add distributed failure modes and operating cost before scale is demonstrated.  
-**Revisit when:** A module has independent scaling, ownership or availability needs supported by production evidence.
-
-### ADR-002: PostgreSQL as source of truth
-
-**Decision:** Relational model with constraints and ACID transactions.  
-**Reason:** The core domain has strong relationships, financial allocations and immutable business history.
-
-### ADR-003: Order, invoice and payment are distinct
-
-**Decision:** Separate entities, state machines and APIs.  
-**Reason:** Completed orders can remain unpaid; invoices consolidate service; payments can be partial, shared across invoices or unapplied.
-
-### ADR-004: Location is not a tenant
-
-**Decision:** Locations belong to one business. Tenant/business scoping is retained in record shape for future growth, but current kitchens do not create isolated tenants.  
-**Reason:** Two cooking centres share the operating business and need consolidated reports.
-
-### ADR-005: Basic stock ledger before recipes
-
-**Decision:** Purchases, stock-in, adjustments and location balances only.  
-**Reason:** The requested inventory is basic; ingredient consumption/recipe costing remains future work.
-
-### ADR-006: Public ordering begins approval-gated
-
-**Decision:** Public submissions are pending until staff confirmation.  
-**Reason:** Pricing, availability and fulfillment rules are not fully confirmed. Make the policy configurable after validation.
-
-## 14. Requirement-to-module traceability
-
-| Requirement | Owning modules / capability |
-|---|---|
-| FR-001 Hospitals | Customer, Organisation, Reporting |
-| FR-002 Individual customers | Customer, Orders, Billing |
-| FR-003 Meal slots | Menu / reference data |
-| FR-004 Hospital orders | Orders, Kitchen assignment |
-| FR-005 Individual orders | Orders, Customer |
-| FR-006 Lifecycle | Orders, state transition service |
-| FR-007 Quantity revisions | Orders, Audit |
-| FR-008 Billing | Billing, reporting |
-| FR-009 Printing | Billing, file/PDF worker |
-| FR-010 Discounts | Billing, permission policy |
-| FR-011 GST/tax | Billing, configurable tax policy; accountant approval required |
-| FR-012–014 Payments and customer ledger | Payments & Ledger |
-| FR-015–017 Suppliers/purchases/payables | Procurement, Payments & Ledger |
-| FR-018 Expenses | Expenses, Organisation |
-| FR-019–021 Menus/public orders | Menu, Orders, Public API |
-| FR-022 Inventory | Inventory, Procurement |
-| FR-023 Users/permissions | Identity & Access, Audit |
-| FR-024 Dashboard/reports | Reporting projections |
-| FR-025 Cooking centres | Organisation, Orders, Procurement, Inventory |
-
-## 15. Delivery sequence
-
-1. Production foundation: identity, business/locations, permissions, audit, PostgreSQL, migrations and deployment.
-2. Customer/supplier foundations, configurable meal slots and effective-dated rates.
-3. Orders, revisions, kitchen assignment and fulfillment state transitions.
-4. Invoice generation/finalization, line snapshots, tax configuration and printable output.
-5. Payments, allocations, customer/supplier ledgers and statements.
-6. Purchases, expenses and cash tracking.
-7. Scheduled menus, public menu, approval-gated online orders.
-8. Basic inventory and operational/financial reports.
-
-For each stage, define acceptance criteria and test the core financial invariants: partial and multi-invoice allocations, credit purchases, historical price stability and reversals. Confirm outstanding business decisions before enabling the related production behavior: billable quantity, hospital rates/billing periods, GST treatment, individual monthly arrangements, consolidated billing meaning, stock sharing, online-order approval and payment allocation practice.
+This blueprint is implementation-ready at the boundary and invariant level. Exact billing and operational policy still depends on the eight client decisions above; the schema must preserve those choices without fabricating answers.
