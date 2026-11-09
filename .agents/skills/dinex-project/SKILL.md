@@ -1,0 +1,40 @@
+---
+name: dinex-project
+description: Use when designing, implementing, reviewing, or documenting work in the DINEX catering and hospital-meal product repository. Preserve its frontend-first Sahil/Aditi handoff, meal-service domain rules, module sequencing, and mock-data boundaries.
+---
+
+# DINEX Project Work
+
+Apply this skill only to the DINEX repository. Read the repository `AGENTS.md` first; it contains the active project instructions and takes precedence if guidance conflicts. Treat this skill as a compact project guide, not as permission to expand a task.
+
+## Ownership and delivery sequence
+
+- Sahil owns frontend work. Aditi owns backend work.
+- Work frontend-first, one module at a time. Complete and review the app shell and current module before broadening scope.
+- Do not build APIs, database schemas, authentication services, or backend infrastructure unless Aditi explicitly requests backend implementation.
+- Keep UI components behind a typed, replaceable service/data-access interface. Use realistic mock fixtures. Clearly label mock data/actions; never imply that mock changes are shared, production-persistent, or authoritative.
+- After each frontend module, document it at `docs/modules/<module-name>.md` and update `docs/modules/README.md` with its status and dependencies.
+- Keep `docs/architecture.md`, `docs/development-workflow.md`, `docs/workflow-map.md`, and the root README aligned with accepted project decisions. When a durable workflow or domain decision changes, update this skill too; keep detailed policies in the docs rather than duplicating them here.
+
+## Product-specific invariants
+
+- DINEX serves hospital contracts and individual mess customers. Keep hospital and person-based customer journeys distinct while sharing appropriate customer identity and financial interfaces.
+- Support five daily meal slots: Tea, Breakfast, Lunch, Evening tea, Dinner. A hospital can have separate service orders per slot and date; a billing period may aggregate eligible slots into one invoice for that hospital.
+- Orders describe requested service; kitchen operations record assignments, preparation, dispatch and delivery acceptance. A service order may be split across cooking centres.
+- Keep requested, confirmed, prepared, dispatched and accepted quantities separate, with revisions and audit details. Do not invent which quantity is billable, refusal/cancellation charges, rate policies, GST math, or payment allocation order. Expose uncertain policies as configurable or mark them pending client confirmation.
+- Invoices, payments, allocations, party balances and stock movements are distinct concepts. Preserve historical financial values; corrections are explicit and traceable.
+- Individual recurring meal plans are optional and generate daily service orders. Do not replace those orders with a single monthly order or assume fixed-fee versus meals-consumed billing.
+- Two cooking centres are locations in one business. Keep preparation, dispatch/delivery destination and stock location distinct when the workflow needs them.
+
+## Frontend quality bar
+
+Design for fast daily use by non-technical canteen staff: clear labels, readable tables, low-click workflows, accessible forms, useful loading/empty/error states, responsive layouts, and confirmation for destructive or financial actions. Keep invoice/order/report print output usable. Avoid decorative complexity and avoid copying reference products blindly.
+
+Inspect the current UI and relevant project docs before editing; preserve useful patterns and make small, reviewable changes. Run available project checks and manually verify navigation, responsive layouts, forms and key interactions after a module change. Fix regressions before proceeding. Report changed files/features, checks performed, known incompleteness, and client decisions that block behavior.
+
+## Project references
+
+- [Architecture and domain model](../../../docs/architecture.md)
+- [Frontend-to-backend ownership and handoff](../../../docs/development-workflow.md)
+- [Business lifecycle map](../../../docs/workflow-map.md)
+- [Frontend module status/dependencies](../../../docs/modules/README.md)
