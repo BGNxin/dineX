@@ -1,0 +1,2 @@
+import {NextResponse} from 'next/server';import {db,revokeCurrentSession,sameOrigin} from '@/lib/server/auth';import {jsonError} from '@/lib/server/http';
+export async function POST(request:Request){if(!sameOrigin(request))return jsonError('Invalid request origin.',403);try{await revokeCurrentSession();return NextResponse.json({ok:true},{headers:{'Cache-Control':'no-store'}})}catch{return jsonError('Sign-out failed.',503)}}

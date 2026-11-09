@@ -1,6 +1,6 @@
 # DINEX Workflow Map
 
-This map follows the business records from request through fulfillment and settlement. Operational status and payment status remain separate. Decisions such as the billable quantity and discrepancy approval must be configured from the customer agreement.
+This map covers DINEX hospital meal operations and institutional settlement. Cloud/online customer accounts and checkout are owned by the third-party provider and are outside DINEX; provider-originated orders may be integrated only after the provider contract is confirmed. Operational status and payment status remain separate. Decisions such as billable quantity and discrepancy approval must be configured from the institutional agreement.
 
 ## Hospital catering: meal request to payment
 

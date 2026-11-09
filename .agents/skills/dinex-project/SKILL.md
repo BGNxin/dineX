@@ -18,12 +18,12 @@ Apply this skill only to the DINEX repository. Read the repository `AGENTS.md` f
 
 ## Product-specific invariants
 
-- DINEX serves hospital contracts and individual mess customers. Keep hospital and person-based customer journeys distinct while sharing appropriate customer identity and financial interfaces.
+- DINEX owns hospital meal operations and institutional billing. Third-party software owns cloud/online customer accounts, carts and checkout; do not create a DINEX customer-management or customer-login system. Integrate provider-sourced orders only through an agreed contract and external reference.
 - Support five daily meal slots: Tea, Breakfast, Lunch, Evening tea, Dinner. A hospital can have separate service orders per slot and date; a billing period may aggregate eligible slots into one invoice for that hospital.
 - Orders describe requested service; kitchen operations record assignments, preparation, dispatch and delivery acceptance. A service order may be split across cooking centres.
 - Keep requested, confirmed, prepared, dispatched and accepted quantities separate, with revisions and audit details. Do not invent which quantity is billable, refusal/cancellation charges, rate policies, GST math, or payment allocation order. Expose uncertain policies as configurable or mark them pending client confirmation.
 - Invoices, payments, allocations, party balances and stock movements are distinct concepts. Preserve historical financial values; corrections are explicit and traceable.
-- Individual recurring meal plans are optional and generate daily service orders. Do not replace those orders with a single monthly order or assume fixed-fee versus meals-consumed billing.
+- Do not implement individual customer recurring plans in DINEX while customer accounts and online ordering are out of scope. If provider integration is approved, preserve source order references and keep billing rules configurable.
 - Two cooking centres are locations in one business. Keep preparation, dispatch/delivery destination and stock location distinct when the workflow needs them.
 
 ## Frontend quality bar
