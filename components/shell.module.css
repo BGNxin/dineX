@@ -1,0 +1,118 @@
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding: 15px 4px 0;
+}
+
+.profileInfo,
+.mobileInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.profileInfo b,
+.mobileInfo b {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profileInfo small,
+.mobileInfo small {
+  display: block;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-transform: none;
+}
+
+.profileSignout {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: #617b7a;
+}
+
+.signOutError,
+.mobileError {
+  margin: 7px 4px 0;
+  color: #b84039;
+  font-size: 11px;
+}
+
+.mobileNavigation {
+  display: none;
+}
+
+.content {
+  min-width: 0;
+}
+
+@media (max-width: 650px) {
+  .mobileNavigation {
+    position: fixed;
+    z-index: 25;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: block;
+    border-top: 1px solid var(--line);
+    background: #fff;
+    box-shadow: 0 -4px 22px rgba(0, 0, 0, .035);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .mobileSession {
+    display: flex;
+    min-height: 51px;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 12px;
+  }
+
+  .mobileSession > button {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #fff;
+    color: #58736f;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0 9px;
+  }
+
+  .mobileLinks.mobile-bottom {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+    box-shadow: none;
+    padding: 4px 5px;
+  }
+
+  .mobileError {
+    margin: 0;
+    padding: 0 12px 5px;
+  }
+
+  .content {
+    padding-bottom: 145px;
+  }
+}

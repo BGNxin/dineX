@@ -1,0 +1,20 @@
+.submitButton {
+  min-height: 50px;
+  justify-content: center;
+  gap: 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  box-shadow: 0 8px 18px rgba(8, 125, 121, .18);
+  transition: box-shadow .15s ease, transform .15s ease, filter .15s ease;
+}
+
+.submitButton:not(:disabled):hover {
+  filter: brightness(1.04);
+  box-shadow: 0 10px 22px rgba(8, 125, 121, .24);
+  transform: translateY(-1px);
+}
+
+.submitButton:focus-visible {
+  outline: 3px solid rgba(49, 182, 156, .35);
+  outline-offset: 3px;
+}

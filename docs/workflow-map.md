@@ -1,6 +1,6 @@
 # DINEX Workflow Map
 
-This map covers DINEX hospital meal operations and institutional settlement. Cloud/online customer accounts and checkout are owned by the third-party provider and are outside DINEX; provider-originated orders may be integrated only after the provider contract is confirmed. Operational status and payment status remain separate. Decisions such as billable quantity and discrepancy approval must be configured from the institutional agreement.
+This map covers DINEX hospital meal operations, staff-entered individual mess orders and normalized intake from an external ordering provider. Cloud/online customer accounts, carts, checkout and customer-facing history remain with the provider. Both individual order channels feed the same internal order, kitchen, billing and reporting flows. Operational status and payment status remain separate. Decisions such as hospital billable quantity and discrepancy approval must be configured from the institutional agreement.
 
 ## Hospital catering: meal request to payment
 
@@ -42,33 +42,28 @@ flowchart TD
 
 **Quantity milestones:** requested → confirmed → prepared → dispatched → accepted. Each is retained independently. The agreement selects which milestone is billable. A post-preparation quantity change or delivery discrepancy requires a recorded reason and the configured approval; it never silently overwrites prior quantities.
 
-## Individual orders and recurring meal plans
+## Individual mess orders: staff and provider channels
 
 ```mermaid
 flowchart TD
-  A{How was the order created?} -->|One-time| B[Staff entry, phone, WhatsApp or public menu]
-  A -->|Recurring| C[Active meal plan: dates, weekdays, slots and rate]
-  C --> D[Generate one daily service order per date and slot]
-  D --> E[Deduplicate by plan, date and slot]
-  B --> F{Public submission?}
-  F -->|Yes| G[Pending staff approval]
-  F -->|No| H[Validate customer, menu, date and price]
-  G --> H
-  E --> H
-  H --> I[Confirm service order]
-  I --> J[Kitchen assignment, preparation, dispatch and delivery]
-  J --> K{Billing preference}
-  K -->|Per order| L[Create individual bill]
-  K -->|Periodic| M[Aggregate eligible daily orders for the customer]
-  K -->|Fixed plan fee| N[Apply approved recurring charge policy]
-  L --> O[Invoice / receipt]
-  M --> O
-  N --> O
-  O --> P[Record payment or advance]
-  P --> Q[Allocate payment; derive remaining balance]
+  S[Staff selects operational customer, meal date and slot] --> N[Normalize individual order command]
+  S2[Provider webhook with external order reference] --> V[Verify provider credentials and deduplicate]
+  V --> N
+  N --> C[Validate customer, menu/custom lines, quantities and rate snapshots]
+  C --> D[Persist one canonical order with source]
+  D --> E[Shared internal order queue]
+  E --> F[Kitchen preparation and fulfillment]
+  F --> G{Owner explicitly issues invoice?}
+  G -->|Yes| I[Issue invoice for amount owed]
+  G -->|No| H[Leave order uninvoiced]
+  I --> J[Report orders and invoices separately]
+  H --> J
+  D --> R[Provider source/reference retained for reconciliation]
+  I --> P[Post payment and allocate to one or more invoices]
+  P --> Q[Derive invoice outstanding from allocations]
 ```
 
-Recurring plan changes apply prospectively. Skips and cancellations create explicit records; generated historical service orders remain intact. A plan is not represented as one monthly mega-order.
+Provider accounts, cart, checkout and customer history remain external. Duplicate webhook retries return the existing canonical order; they do not create another kitchen ticket or invoice. Order, invoice and payment states remain independent. Payment reversals and invoice credit notes append actor/reason records. Provider settlement remains separate until its contract is confirmed. Kitchen centre assignment/routing is deferred; the current queue does not imply which of the two centres owns an order. Hospital orders continue through their independent hospital workflow.
 
 ## Supplier purchase and stock
 

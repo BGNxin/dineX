@@ -11,7 +11,7 @@
 - **Aditi owns:** after frontend handoff, backend API/domain implementation, persistence, server-side validation and authorization, transactional rules, migrations, and backend tests/infrastructure.
 - **Together:** agree API/data contracts before they become UI assumptions, review unresolved business policies, accept module handoffs, and resolve integration mismatches.
 
-The frontend shell is established, and Aditi has started the backend phase with PostgreSQL-backed staff authentication and account management. Continue module-by-module: keep UI code behind route handlers/service adapters, migrate one business module at a time, and preserve unresolved business policies as configurable or pending. Do not treat browser-local demo state as shared or authoritative.
+The frontend shell is established. PostgreSQL-backed staff authentication and account management are in place, and individual mess orders now have a PostgreSQL-backed staff/provider-neutral flow. Continue module-by-module: keep UI code behind route handlers/service adapters, migrate one business module at a time, and preserve unresolved business policies as configurable or pending. Do not treat browser-local demo state as shared or authoritative.
 
 ## End-to-end handoff map
 
@@ -64,7 +64,8 @@ For each module below, Sahil completes the visible workflow, mock service contra
 |---:|---|---|
 | 1 | App shell and dashboard | Shared components, mock adapter |
 | 2 | Hospitals and institutional accounts | App shell, institutional account contract |
-| 3 | Daily orders and quantity revisions | Customers, meal slots, locations |
+| 3 | Hospital daily orders and quantity revisions | Hospitals, meal slots, locations |
+| 3a | Individual mess orders (staff + provider intake) | Staff auth/permissions, minimal operational customer lookup, menu/dishes |
 | 4 | Kitchen preparation, dispatch and acceptance | Orders, kitchen assignment contract |
 | 5 | Billing and printable invoices | Orders/fulfillment, pending billing policies |
 | 6 | Payments and customer ledgers | Invoice contract, allocation policy marked pending/configurable |
@@ -74,7 +75,7 @@ For each module below, Sahil completes the visible workflow, mock service contra
 | 10 | Basic inventory | Purchases, units, locations, movement model |
 | 11 | Reports and settings | Agreed metrics, filters and role assumptions |
 
-Cloud/online customer identity, checkout, order history and recurring plans remain with the third-party provider. DINEX may integrate provider-sourced orders after the provider and contract are confirmed; do not implement customer management screens or accounts in this repository.
+Cloud/online customer identity, checkout, customer-facing order history and recurring plans remain with the third-party provider. Staff-entered and provider-originated one-time mess orders share one normalized internal order lifecycle and downstream kitchen, billing and reporting path. Keep operational customer fields minimal; do not implement customer login, checkout or a general CRM. Provider endpoint connectivity remains contract-dependent.
 
 ### Frontend module acceptance checklist
 
@@ -104,7 +105,7 @@ No frontend view should depend on backend table names. Aditi should implement th
 
 ## Backend phase: Aditi
 
-After frontend acceptance and handoff, Aditi implements backend modules in compatible dependency order. Suggested sequence: institutional accounts/agreements → menu reference and schedules → hospital service orders/revisions → kitchen fulfillment → billing → payments/party ledgers → suppliers/procurement/receiving → inventory movements → expenses/reports/settings. Third-party online-order integration is a separate contract-dependent boundary. API, database, staff authentication and infrastructure belong to the backend phase; the frontend phase remains mock-backed.
+After frontend acceptance and handoff, Aditi implements backend modules in compatible dependency order. Suggested sequence: staff auth → minimal operational customer lookup and shared individual order intake (staff and provider adapters) → menu reference and schedules → hospital service orders/revisions → shared kitchen fulfillment → billing → payments/party ledgers → suppliers/procurement/receiving → inventory movements → expenses/reports/settings. Third-party online-ordering integration is contract-dependent; normalized provider intake must reuse the individual order domain logic. Hospital orders remain a distinct model/workflow. API, database and infrastructure belong to the backend phase when explicitly requested; unrelated frontend demo modules remain mock-backed until migrated.
 
 Backend acceptance for each module:
 
@@ -130,7 +131,9 @@ Do not finalize business behavior that remains pending. Configure the policy onl
 - Billable hospital quantity and treatment of prepared-but-rejected food.
 - Hospital agreement/rate dimensions, billing schedule and rate changes.
 - Whether one service order may split across centres and who can reassign it.
-- Individual monthly-plan pricing: fixed fee or actual meals consumed; skip/cutoff rules.
+- Provider identity, payload/signature/retry behavior, customer-reference mapping and payment/cancellation/refund settlement contract.
+- Whether phone is required for operational mess customer records and whether staff-entered orders are accepted immediately.
+- Individual recurring meal plans remain out of DINEX scope unless the product boundary is changed.
 - Shared versus separate kitchen stock, receipt ownership and transfer process.
 - GST/tax treatment, rounding and discounts after accountant confirmation.
 - Consolidated invoicing legal bill-to relationship; consolidated reporting can proceed separately.
@@ -138,4 +141,4 @@ Do not finalize business behavior that remains pending. Configure the policy onl
 
 ## Current status
 
-This document defines the collaboration flow; it does not claim the frontend modules are complete. The Next.js frontend is now in the repository root, but it needs local runtime verification, a deliberate mock/service boundary, and module-by-module review before backend integration. See [docs/modules/README.md](modules/README.md) for current module status and dependencies.
+This document defines the collaboration flow; it does not claim all frontend modules are complete. The individual mess-order module is implemented as a vertical slice with PostgreSQL-backed staff entry, provider-authenticated intake, kitchen status, explicitly issued owner-controlled invoices, independent payment allocations and source reports. Its browser screens still need visual/manual review; the provider-specific payload contract and pending tax/payment policies remain unresolved. Other business modules remain mock-backed until separately migrated. See [docs/modules/README.md](modules/README.md) for current module status and dependencies.

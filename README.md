@@ -15,24 +15,24 @@ Open [http://localhost:3000](http://localhost:3000). Other scripts are `npm run 
 
 ## Local staff database
 
-Staff authentication and account management use local PostgreSQL. Follow [local database setup](docs/local-database.md) to provision the `dinex` database and create initial staff logins. Bootstrap accounts use `demopsps@` locally. Business workflows still use browser-local demo data and are not backed by PostgreSQL yet.
+Staff authentication and account management use local PostgreSQL. Follow [local database setup](docs/local-database.md) to provision the `dinex` database and create initial staff logins. Bootstrap accounts use `demopsps@` locally. Existing hospital and unrelated business demo workflows still use browser-local data. Individual mess orders, their kitchen status, explicitly issued invoices, payment records/allocations and source reports are PostgreSQL-backed; check [module status](docs/modules/README.md) for details.
 
 ## Frontend routes
 
 - `/` public five-slot menu (unsigned access)
 - `/login` staff sign-in; `/dashboard` staff operations dashboard
-- `/hospitals`, `/canteen`, `/catering`, `/cloud-kitchen`, `/orders`
+- `/hospitals`, `/canteen`, `/catering`, `/cloud-kitchen` (shared individual-order queue and legacy demo orders), `/orders` (staff entry and shared individual orders)
 - `/billing`, `/udhaar`, `/payments`, `/cashbook`
 - `/dishes`, `/menu`, `/reports`, `/users`, `/settings`
 
 ## Current data boundary
 
-`lib/store.tsx` still saves non-authentication demo state in the current browser's `localStorage`; it is not a shared database or authoritative business record. Staff auth and user management are database-backed with hashed passwords and revocable sessions. Customer accounts, customer order history and online checkout are intentionally not part of DINEX; the third-party online-ordering provider manages those. Provider handoff/menu sync is pending selection. DINEX meal slots are Tea, Breakfast, Lunch, Evening Tea and Dinner.
+`lib/store.tsx` still saves existing hospital and unrelated demo state in the current browser's `localStorage`; it is not a shared database or authoritative business record. Staff auth and user management, individual mess orders, their kitchen status, explicit invoices, payment allocations and source reports use PostgreSQL. Invoice issuance is owner-controlled and does not imply payment; payment receipt and invoice balance are separate. Staff-entered and provider-originated orders share the same normalized model. Provider intake requires server-configured `ORDER_PROVIDER_NAME` and `ORDER_PROVIDER_TOKEN`; it is not a live provider integration yet. DINEX may keep minimal operational customer fields for selection and billing; customer accounts, login, checkout and customer-facing order history remain with the third-party provider. Hospital ordering remains a separate workflow. Kitchen-centre assignment for individual orders is deferred. DINEX meal slots are Tea, Breakfast, Lunch, Evening Tea and Dinner.
 
 ## Project workflow and architecture
 
-- [Frontend-to-backend handoff](docs/development-workflow.md) — Sahil owns frontend modules; Aditi owns the backend. PostgreSQL-backed staff authentication is the first backend slice.
-- [Module status and dependencies](docs/modules/README.md)
+- [Frontend-to-backend handoff](docs/development-workflow.md) — Sahil owns frontend modules; Aditi owns the backend. Staff authentication and individual mess-order flows are PostgreSQL-backed; other business modules remain separate follow-on work.
+- [Module status and dependencies](docs/modules/README.md) — includes the PostgreSQL-backed individual mess order flow and provider integration boundary
 - [Architecture blueprint](docs/architecture.md)
 - [Business lifecycle map](docs/workflow-map.md)
 - [DINEX project skill](.agents/skills/dinex-project/SKILL.md)

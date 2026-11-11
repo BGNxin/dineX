@@ -1,7 +1,7 @@
 'use client';
 import React,{createContext,useContext,useEffect,useState} from 'react';
 import {initial,Store} from './data';
-export type SessionUser={id:string;username:string;name:string;role:Store['role'];active:boolean;permissions:string[]};
+export type SessionUser={id:string;username:string;name:string;role:Store['role'];active:boolean;permissions:string[];businessName:string};
 type Context={store:Store;update:(fn:(s:Store)=>Store)=>void;ready:boolean;reset:()=>void;sessionUser:SessionUser|null;authError:string;refreshSession:()=>Promise<void>};
 const C=createContext<Context|null>(null);
 export function StoreProvider({children}:{children:React.ReactNode}){
