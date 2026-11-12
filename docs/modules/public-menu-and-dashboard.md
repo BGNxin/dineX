@@ -5,21 +5,23 @@ The public menu lets unsigned visitors see the current five-slot menu. The dashb
 
 ## Screens and journeys
 - `/`: public menu with Tea, Breakfast, Lunch, Evening Tea and Dinner, current demo prices and special.
-- `/login`: demo-only staff profile selector, then `/dashboard`.
-- `/dashboard`: operational summary and links to modules. Staff visibility follows existing role filters.
-- Any other route while signed out shows a staff sign-in gate.
+- `/login`: staff username/password sign-in, then `/dashboard`.
+- `/dashboard`: operational summary and links filtered by the authenticated staff member's explicit permissions.
+- Operations routes require an authenticated staff session and the module's permission.
 
 ## Data, states and validation
-Menu and dashboard read from shared frontend demo state. Seed data is deterministic for hydration. Staff session is only a local preview flag; no password, identity verification or authorization boundary exists. Menu slot keys: `tea`, `breakfast`, `lunch`, `eveningTea`, `dinner`. No cart, customer login, customer order history or customer records are maintained by DINEX. Third-party online ordering/customer management is out of scope; provider and integration URL are pending confirmation.
+Menu content and dashboard operational figures remain browser-local frontend demo state; the staff profile and access permissions come from the authenticated server session. Menu slot keys: `tea`, `breakfast`, `lunch`, `eveningTea`, `dinner`. No cart, customer login, customer order history or customer portal are maintained by DINEX. Third-party software owns online checkout and customer identity. A separate individual mess-order module retains operational customer lookup fields and normalized orders without taking over provider checkout.
+
+The hospital menu is expected to follow a fixed weekly schedule by weekday. When dishes are available for a corresponding weekday, the same dishes should appear in both the mess menu and public menu. The actual weekly schedule will be supplied later; this requirement documents the intended relationship and does not populate or publish a schedule.
 
 ## Permissions and dependencies
-Public menu is open. Dashboard and operations routes require a demo staff selection. User roles and permissions remain under Staff Users & Permissions. This frontend gate is not security; the backend must enforce sessions and role permissions.
+Public menu is open. Dashboard and operations routes use server-authenticated sessions; navigation filtering improves discoverability, while server APIs enforce permissions. Super Admin has full access; other users receive only explicitly assigned grants.
 
 ## Mock behavior and print/export
-Changes use browser-local demo state and do not synchronize between users. Public menu is responsive; no customer checkout, print or export flow is implemented.
+Menu edits still use browser-local demo state and do not synchronize between users. Public menu is responsive; no customer checkout, print or export flow is implemented.
 
 ## Backend integration contract needs
-Provide staff authentication/session and authorization; public menu read endpoint with date/availability/prices; agreed third-party provider link or menu synchronization contract; replace local demo store with API-backed access.
+Provide a public menu read endpoint that can expose the confirmed weekday schedule and availability, plus the agreed third-party provider link or menu synchronization contract. Individual mess-order ingestion is documented separately in [individual-orders.md](individual-orders.md).
 
 ## Unresolved client questions
-Confirm third-party ordering provider and handoff (deep link, embedded widget or menu sync), menu publication authority and public price visibility.
+Pending client confirmation: actual weekly menu; mapping of dishes to meal slots; what counts as available; holiday and substitution handling; who can publish and when; whether unpublished or unavailable dishes are hidden publicly; public price visibility; third-party ordering provider and handoff (deep link, embedded widget or menu sync).

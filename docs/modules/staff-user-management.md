@@ -1,7 +1,7 @@
 # Staff Authentication and User Management
 
 ## Purpose and current implementation
-DINEX internal staff sign-in and account administration. Customer accounts, checkout and online orders remain with the third-party provider. Staff data and password hashes live in PostgreSQL; the rest of the product UI remains mock-backed/local browser state while modules are migrated.
+DINEX internal staff sign-in and account administration. Online customer accounts, checkout and customer-facing order history remain with the third-party provider. Staff data and password hashes live in PostgreSQL. The individual mess order module also uses PostgreSQL; hospital order/billing screens and other unmigrated business pages remain browser-local demos.
 
 ## Screens and journeys
 - `/login`: username and password; successful sign-in creates an 8-hour database-backed session.

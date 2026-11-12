@@ -7,6 +7,8 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "node --env-file-if-exists=.env.local --experimental-strip-types --test tests/individual-order-domain.test.ts tests/superadmin-protection.integration.test.mjs",
+    "test:orders:api": "node --env-file=.env.local --experimental-strip-types tests/individual-order-api-smoke.mjs",
     "db:provision": "node --env-file=.env.local scripts/provision-db.mjs",
     "db:migrate": "node --env-file=.env.local scripts/db-migrate.mjs",
     "db:seed": "node --env-file=.env.local scripts/db-seed.mjs"

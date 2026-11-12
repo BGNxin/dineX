@@ -10,9 +10,9 @@ let pool:Pool|undefined;
 export function db(){if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL is not configured. Add it to .env.local.');return pool??=(new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.PGSSLMODE==='require'?{rejectUnauthorized:false}:undefined,max:10,idleTimeoutMillis:30000,connectionTimeoutMillis:5000}));}
 export type AuthUser={id:string;username:string;displayName:string;role:Role;active:boolean;permissions:string[];authVersion:number};
 export function safeUser(row:any):AuthUser{return{id:row.id,username:row.username,displayName:row.display_name,role:row.role,active:row.active,permissions:row.permissions||[],authVersion:row.auth_version};}
-export function publicUser(user:AuthUser){return{id:user.id,username:user.username,name:user.displayName,role:user.role,active:user.active,permissions:user.permissions};}
+export function publicUser(user:AuthUser,businessName:string){return{id:user.id,username:user.username,name:user.displayName,role:user.role,active:user.active,permissions:user.permissions,businessName};}
 export const roleRank:Record<Role,number>={staff:1,manager:2,admin:3,superadmin:4};
-export function canManageRole(actor:Role,target:Role){return roleRank[target]<roleRank[actor]||(actor==='superadmin'&&target!=='superadmin');}
+export function canManageRole(actor:Role,target:Role){return actor==='superadmin'||roleRank[target]<roleRank[actor];}
 export async function hashPassword(password:string){const salt=randomBytes(16);const key=await scrypt(password,salt,64) as Buffer;return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`;}
 export async function verifyPassword(password:string,stored:string){try{const [scheme,saltHex,keyHex]=stored.split('$');if(scheme!=='scrypt')return false;const expected=Buffer.from(keyHex,'hex');const actual=await scrypt(password,Buffer.from(saltHex,'hex'),expected.length) as Buffer;return expected.length===actual.length&&timingSafeEqual(expected,actual)}catch{return false}}
 export const tokenDigest=(token:string)=>createHash('sha256').update(token).digest('hex');
