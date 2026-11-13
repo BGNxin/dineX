@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { calculateIndividualInvoice, decimalToMinor, normalizeIndividualOrder, normalizePayment, nextOrderStatus, validateReason } from '../lib/order-domain.ts';
 import { matchesBearerToken, readLimitedJson } from '../lib/provider-auth.ts';
 import { hasPermission } from '../lib/server/permissions.ts';
+import { activeSuperAdminCountAfterChange, requireActiveSuperAdminCount, LastActiveSuperAdminError } from '../lib/server/user-administration.ts';
+import { lineTotal, parseLines, parseWeeklyMenuItems, validDate } from '../lib/server/operations.ts';
 
 const customerId='7c91a411-174c-4c6d-8cc5-79547b3f4d83';
 const staffInput={customerId,customerName:'Demo Customer',serviceDate:'2026-11-12',mealSlot:'lunch',lines:[{dishId:'d3',description:'Veg Thali',quantity:2,unitRate:80},{description:'Custom fasting meal',quantity:1,unitRate:125.5}]};
@@ -39,13 +41,15 @@ test('invoice arithmetic is integer-paise based and tax precision is normalized'
   assert.equal(decimalToMinor('0.29','Amount',1000),29);
 });
 
-test('payment normalization permits partial and multi-invoice allocations but requires exact totals',()=>{
+test('payment normalization permits partial, multi-invoice and unallocated advances',()=>{
   const input={amount:'30.30',method:'upi',idempotencyKey:'payment-request-1',allocations:[{invoiceId:'7c91a411-174c-4c6d-8cc5-79547b3f4d83',amount:'10.10'},{invoiceId:'8c91a411-174c-4c6d-8cc5-79547b3f4d83',amount:'20.20'}]};
   const payment=normalizePayment(input);
-  assert.equal(payment.amount,30.3);assert.equal(payment.allocations.length,2);assert.equal(payment.allocations[1].amount,20.2);
-  assert.throws(()=>normalizePayment({...input,amount:30}),/must equal/);
+  assert.equal(payment.amount,30.3);assert.equal(payment.allocations.length,2);assert.equal(payment.allocations[1].amount,20.2);assert.equal(payment.unallocatedPaise,0);
+  assert.equal(normalizePayment({...input,amount:40}).unallocatedPaise,970);
+  assert.equal(normalizePayment({amount:50,method:'cash',idempotencyKey:'advance-request-1'}).unallocatedPaise,5000);
   assert.throws(()=>normalizePayment({...input,allocations:[input.allocations[0],input.allocations[0]]}),/once/);
   assert.throws(()=>normalizePayment({...input,allocations:[{...input.allocations[0],amount:'10.101'},{...input.allocations[1],amount:'20.199'}]}),/decimal/);
+  assert.throws(()=>normalizePayment({...input,amount:30}),/cannot exceed/);
 });
 
 test('order transitions distinguish cancellation, rejection and fulfillment',()=>{
@@ -61,6 +65,45 @@ test('only owner bypasses per-user business grants',()=>{
   assert.equal(hasPermission({...base,role:'admin',permissions:[]},'billing.create'),false);
   assert.equal(hasPermission({...base,role:'manager',permissions:['orders.update']},'orders.update'),true);
   assert.equal(hasPermission({...base,role:'manager',permissions:['orders.update']},'orders.cancel'),false);
+});
+
+test('active Super Admin invariant allows deactivation when another owner remains',()=>{
+  const owner={role:'superadmin' as const,active:true,deleted_at:null};
+  assert.equal(activeSuperAdminCountAfterChange(2,owner,{role:'superadmin',active:false,deleted_at:null}),1);
+});
+
+test('active Super Admin invariant rejects deactivating the last owner',()=>{
+  const owner={role:'superadmin' as const,active:true,deleted_at:null};
+  assert.throws(()=>requireActiveSuperAdminCount(1,owner,{role:'superadmin',active:false,deleted_at:null}),LastActiveSuperAdminError);
+});
+
+test('active Super Admin invariant rejects demoting the last owner',()=>{
+  const owner={role:'superadmin' as const,active:true,deleted_at:null};
+  assert.throws(()=>requireActiveSuperAdminCount(1,owner,{role:'admin',active:true,deleted_at:null}),LastActiveSuperAdminError);
+});
+
+test('active Super Admin invariant rejects soft-deleting the last owner',()=>{
+  const owner={role:'superadmin' as const,active:true,deleted_at:null};
+  assert.throws(()=>requireActiveSuperAdminCount(1,owner,{role:'superadmin',active:false,deleted_at:new Date()}),LastActiveSuperAdminError);
+});
+
+test('purchase line totals use integer paise with three-place quantities',()=>{
+  const lines=parseLines([{description:'Rice',quantity:1.25,unit:'kg',unitRate:80.10}]);
+  assert.equal(lines[0].quantity,1250);
+  assert.equal(lineTotal(lines),100.13);
+  assert.throws(()=>parseLines([{description:'Rice',quantity:1.0001,unit:'kg',unitRate:80}]),/three decimal places/);
+});
+
+test('weekly menu validation rejects duplicate or invalid weekday entries',()=>{
+  const dishId='3e2826bc-ec9a-4e9c-864b-98e08c042ee7';
+  assert.equal(parseWeeklyMenuItems([{weekday:1,mealSlot:'breakfast',dishId,available:true}]).length,1);
+  assert.throws(()=>parseWeeklyMenuItems([{weekday:0,mealSlot:'breakfast',dishId}]),/weekday must be 1 through 7/);
+  assert.throws(()=>parseWeeklyMenuItems([{weekday:1,mealSlot:'breakfast',dishId},{weekday:1,mealSlot:'breakfast',dishId}]),/only once/);
+});
+
+test('hospital dates reject invalid calendar dates',()=>{
+  assert.equal(validDate('2026-11-12'),'2026-11-12');
+  assert.throws(()=>validDate('2026-02-30'),/valid calendar date/);
 });
 
 test('provider bearer authentication is exact and bounded JSON reading caps streamed bodies',async()=>{

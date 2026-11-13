@@ -2,6 +2,8 @@
 
 This map covers DINEX hospital meal operations, staff-entered individual mess orders and normalized intake from an external ordering provider. Cloud/online customer accounts, carts, checkout and customer-facing history remain with the provider. Both individual order channels feed the same internal order, kitchen, billing and reporting flows. Operational status and payment status remain separate. Decisions such as hospital billable quantity and discrepancy approval must be configured from the institutional agreement.
 
+**Implementation status:** the diagrams describe target flows beyond the explicitly implemented parts. The local PostgreSQL schema is applied. Hospital APIs persist hospitals and per-slot meal orders with revisions, confirmation and draft cancellation. The `/billing` hospital panel now issues invoices only from confirmed orders using staff-entered billed quantities, rates and explicit tax rates; it supports partial receipts and reversals. Agreements/rates, kitchen fulfilment, post-issue invoice corrections and hospital reports remain unimplemented. Weekly menu APIs and staff screens support recurring weekday schedules, publication and public reads; the client’s actual weekly menu is still pending. Supplier/purchase/payable/expense APIs persist records, explicit allocations and reversals, but their existing operational screens remain localStorage demos. The individual order and financial API lifecycle is PostgreSQL-backed; provider connectivity still requires a selected provider contract and credentials. See [backend audit](backend-audit.md) for the verified boundary.
+
 ## Hospital catering: meal request to payment
 
 ```mermaid

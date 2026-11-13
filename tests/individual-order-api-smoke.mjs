@@ -117,19 +117,32 @@ try{
   assert.equal(secondPayment.status,201);ids.payments.push((await read(secondPayment)).payment.id);
   const splitPayment=await post(operations.cookie,'/api/payments',{amount:20,method:'bank',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:10},{invoiceId:invoiceTwo.id,amount:10}]});
   assert.equal(splitPayment.status,201);ids.payments.push((await read(splitPayment)).payment.id);
+  const missingAdvanceCustomer=await post(operations.cookie,'/api/payments',{amount:10,method:'cash',idempotencyKey:`advance-${randomUUID()}`});assert.equal(missingAdvanceCustomer.status,400);
+  const advanceResponse=await post(operations.cookie,'/api/payments',{customerId:customer.id,amount:70,method:'bank',idempotencyKey:`advance-${randomUUID()}`});assert.equal(advanceResponse.status,201);const advance=(await read(advanceResponse)).payment;ids.payments.push(advance.id);assert.equal(advance.unallocatedAmount,70);
+  const allocationA={idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:40}]};
+  const allocationB={idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:40}]};
+  const competingAllocations=await Promise.all([post(operations.cookie,`/api/payments/${advance.id}/allocations`,allocationA),post(operations.cookie,`/api/payments/${advance.id}/allocations`,allocationB)]);
+  assert.deepEqual(competingAllocations.map((response)=>response.status).sort(),[201,409],'concurrent allocation requests cannot spend an advance twice');
+  const successfulAllocation=competingAllocations.find((response)=>response.status===201);const successfulAllocationBody=await read(successfulAllocation);assert.equal(successfulAllocationBody.payment.unallocatedAmount,30);
+  const allocationRequest=competingAllocations.indexOf(successfulAllocation)===0?allocationA:allocationB;
+  const allocationRetry=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,allocationRequest);assert.equal(allocationRetry.status,200);assert.equal((await read(allocationRetry)).duplicate,true);
+  const additionalAllocation=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,{idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:20}]});assert.equal(additionalAllocation.status,201);const partiallyAllocated=(await read(additionalAllocation)).payment;assert.equal(partiallyAllocated.unallocatedAmount,10);assert.equal(partiallyAllocated.allocations.find((item)=>item.invoiceId===invoiceOne.id).amount,60);
+  const overAdvance=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,{idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:11}]});assert.equal(overAdvance.status,409);
+  const crossCustomerAdvance=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,{idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceTwo.id,amount:10}]});assert.equal(crossCustomerAdvance.status,409);
   const overallocated=await post(operations.cookie,'/api/payments',{amount:161,method:'cash',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:161}]});assert.equal(overallocated.status,409);
   const sameKeyChanged=await post(operations.cookie,'/api/payments',{...payOne,amount:49,allocations:[{invoiceId:invoiceOne.id,amount:49}]});assert.equal(sameKeyChanged.status,409);
   const paymentList=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);
-  const listedOne=paymentList.invoices.find((invoice)=>invoice.id===invoiceOne.id);assert.equal(listedOne.paid,90);assert.equal(listedOne.balance,110);
+  const listedOne=paymentList.invoices.find((invoice)=>invoice.id===invoiceOne.id);assert.equal(listedOne.paid,150);assert.equal(listedOne.balance,50);
+  const listedAdvance=paymentList.payments.find((item)=>item.id===advance.id);assert.equal(listedAdvance.customerId,customer.id);assert.equal(listedAdvance.unallocatedAmount,10);
 
   const firstPaymentId=paymentBodies[0].payment.id;
   const reversed=await post(operations.cookie,`/api/payments/${firstPaymentId}/reversal`,{reason:'Duplicate receipt posting'});assert.equal(reversed.status,201);
   const duplicateReversal=await post(operations.cookie,`/api/payments/${firstPaymentId}/reversal`,{reason:'Retry of reversal request'});assert.equal(duplicateReversal.status,200);
   const afterReversal=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);
-  assert.equal(afterReversal.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,160);
+  assert.equal(afterReversal.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,100);
   const credit=await post(operations.cookie,`/api/invoices/${invoiceOne.id}/credit-notes`,{amount:20,reason:'Approved meal quantity correction',idempotencyKey:`credit-${randomUUID()}`});
   assert.equal(credit.status,201);const creditBody=await read(credit);ids.creditNotes.push(creditBody.creditNote.id);
-  const afterCredit=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);assert.equal(afterCredit.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,140);
+  const afterCredit=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);assert.equal(afterCredit.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,80);
 
   const cancelOrder=await createOrder(operations.cookie,customer.id,'Order to cancel',75);
   const noReason=await check(`/api/orders/${cancelOrder.id}/status`,{method:'PATCH',headers:staffHeaders(operations.cookie),body:JSON.stringify({status:'Cancelled',reason:'bad'})});assert.equal(noReason.status,400);
@@ -142,10 +155,10 @@ try{
   assert.ok(bySource.some((row)=>row.source==='staff'&&row.payments_allocated>=40&&row.credited>=20));
   assert.ok(bySource.some((row)=>row.source==='provider'&&row.order_count>=1));
   for(const route of ['/hospitals','/billing'])assert.equal((await check(route)).status,200,`${route} hospital-facing page still responds`);
-  console.log('Order and finance API checks passed: permissions, customer duplicate prompts, correction/cancellation audit, configured provider and concurrent retries, explicit invoices, payment allocation/reversal, credit notes and hospital page compatibility.');
+  console.log('Order and finance API checks passed: permissions, customer duplicate prompts, correction/cancellation audit, configured provider and concurrent retries, explicit invoices, payment advances/allocations/reversals, credit notes and hospital page compatibility.');
 }finally{
   if(ids.creditNotes.length)await pool.query('DELETE FROM dinex_individual_invoice_credit_notes WHERE id=ANY($1::uuid[])',[ids.creditNotes]);
-  if(ids.payments.length){await pool.query('DELETE FROM dinex_individual_payment_reversals WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payment_allocations WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payments WHERE id=ANY($1::uuid[])',[ids.payments]);}
+  if(ids.payments.length){await pool.query('DELETE FROM dinex_individual_payment_reversals WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payment_allocations WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payment_allocation_batches WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payments WHERE id=ANY($1::uuid[])',[ids.payments]);}
   if(ids.invoices.length)await pool.query('DELETE FROM dinex_individual_order_invoices WHERE id=ANY($1::uuid[])',[ids.invoices]);
   if(ids.orders.length){await pool.query('DELETE FROM dinex_individual_order_status_history WHERE order_id=ANY($1::uuid[])',[ids.orders]);await pool.query('DELETE FROM dinex_individual_order_lines WHERE order_id=ANY($1::uuid[])',[ids.orders]);await pool.query('DELETE FROM dinex_individual_orders WHERE id=ANY($1::uuid[])',[ids.orders]);}
   if(ids.customers.length)await pool.query('DELETE FROM dinex_mess_customers WHERE id=ANY($1::uuid[])',[ids.customers]);

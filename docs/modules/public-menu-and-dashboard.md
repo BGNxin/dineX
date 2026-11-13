@@ -4,13 +4,13 @@
 The public menu lets unsigned visitors see the current five-slot menu. The dashboard is the operational workspace for staff roles (staff, manager, admin and super admin).
 
 ## Screens and journeys
-- `/`: public menu with Tea, Breakfast, Lunch, Evening Tea and Dinner, current demo prices and special.
+- `/`: public read of the published PostgreSQL weekday menu for Tea, Breakfast, Lunch, Evening Tea and Dinner.
 - `/login`: staff username/password sign-in, then `/dashboard`.
 - `/dashboard`: operational summary and links filtered by the authenticated staff member's explicit permissions.
 - Operations routes require an authenticated staff session and the module's permission.
 
 ## Data, states and validation
-Menu content and dashboard operational figures remain browser-local frontend demo state; the staff profile and access permissions come from the authenticated server session. Menu slot keys: `tea`, `breakfast`, `lunch`, `eveningTea`, `dinner`. No cart, customer login, customer order history or customer portal are maintained by DINEX. Third-party software owns online checkout and customer identity. A separate individual mess-order module retains operational customer lookup fields and normalized orders without taking over provider checkout.
+The public menu reads `GET /api/menu/public?date=YYYY-MM-DD`; its menu entries reference the canonical dish catalogue and appear only when published and available. The dashboard operational figures remain browser-local frontend demo state. The staff profile and access permissions come from the authenticated server session. Menu slot keys: `tea`, `breakfast`, `lunch`, `eveningTea`, `dinner`. No cart, customer login, customer order history or customer portal are maintained by DINEX. Third-party software owns online checkout and customer identity. A separate individual mess-order module retains operational customer lookup fields and normalized orders without taking over provider checkout.
 
 The hospital menu is expected to follow a fixed weekly schedule by weekday. When dishes are available for a corresponding weekday, the same dishes should appear in both the mess menu and public menu. The actual weekly schedule will be supplied later; this requirement documents the intended relationship and does not populate or publish a schedule.
 
@@ -18,10 +18,10 @@ The hospital menu is expected to follow a fixed weekly schedule by weekday. When
 Public menu is open. Dashboard and operations routes use server-authenticated sessions; navigation filtering improves discoverability, while server APIs enforce permissions. Super Admin has full access; other users receive only explicitly assigned grants.
 
 ## Mock behavior and print/export
-Menu edits still use browser-local demo state and do not synchronize between users. Public menu is responsive; no customer checkout, print or export flow is implemented.
+The public menu reflects shared PostgreSQL schedule data. The dashboard remains demo state and does not provide a shared operational report. Public menu is responsive; no customer checkout, print or export flow is implemented.
 
 ## Backend integration contract needs
-Provide a public menu read endpoint that can expose the confirmed weekday schedule and availability, plus the agreed third-party provider link or menu synchronization contract. Individual mess-order ingestion is documented separately in [individual-orders.md](individual-orders.md).
+Weekly menu editing, publishing and public reads use `/api/dishes`, `/api/menu/weekly` and `/api/menu/public`; the staff editor is documented in [weekly-menu.md](weekly-menu.md). The third-party provider link or menu synchronization contract remains to be agreed. Individual mess-order ingestion is documented separately in [individual-orders.md](individual-orders.md).
 
 ## Unresolved client questions
 Pending client confirmation: actual weekly menu; mapping of dishes to meal slots; what counts as available; holiday and substitution handling; who can publish and when; whether unpublished or unavailable dishes are hidden publicly; public price visibility; third-party ordering provider and handoff (deep link, embedded widget or menu sync).
