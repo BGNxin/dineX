@@ -33,13 +33,284 @@ INSERT INTO dinex_business_profile(id,business_name)
 VALUES (1, COALESCE(NULLIF(current_setting('dinex.business_name', true), ''), 'DINEX'))
 ON CONFLICT (id) DO NOTHING;
 
+-- Hospital operations, recurring menu publication and procurement use the same PostgreSQL source of truth.
+CREATE TABLE IF NOT EXISTS dinex_hospitals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (length(trim(name)) BETWEEN 2 AND 160),
+  contact text NOT NULL DEFAULT '',
+  location text NOT NULL DEFAULT '',
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_hospitals_name_active_idx ON dinex_hospitals(lower(trim(name))) WHERE active;
+
+CREATE TABLE IF NOT EXISTS dinex_dishes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+  local_name text NOT NULL DEFAULT '',
+  category text NOT NULL DEFAULT '',
+  unit_rate numeric(12,2) CHECK (unit_rate IS NULL OR unit_rate >= 0),
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (name)
+);
+
+CREATE TABLE IF NOT EXISTS dinex_weekly_menus (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  week_start date NOT NULL CHECK (extract(isodow FROM week_start)=1),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','superseded')),
+  published_at timestamptz,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  published_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (status<>'published' OR (published_at IS NOT NULL AND published_by IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_weekly_menus_published_week_idx ON dinex_weekly_menus(week_start) WHERE status='published';
+CREATE TABLE IF NOT EXISTS dinex_weekly_menu_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  weekly_menu_id uuid NOT NULL REFERENCES dinex_weekly_menus(id) ON DELETE CASCADE,
+  weekday smallint NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+  meal_slot text NOT NULL CHECK (meal_slot IN ('tea','breakfast','lunch','eveningTea','dinner')),
+  dish_id uuid NOT NULL REFERENCES dinex_dishes(id) ON DELETE RESTRICT,
+  available boolean NOT NULL DEFAULT true,
+  price_override numeric(12,2) CHECK (price_override IS NULL OR price_override >= 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (weekly_menu_id,weekday,meal_slot,dish_id)
+);
+CREATE INDEX IF NOT EXISTS dinex_weekly_menu_items_day_idx ON dinex_weekly_menu_items(weekly_menu_id,weekday,meal_slot);
+CREATE TABLE IF NOT EXISTS dinex_weekly_menu_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  weekly_menu_id uuid NOT NULL REFERENCES dinex_weekly_menus(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('created','updated','published','superseded')),
+  reason text NOT NULL,
+  changes jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_weekly_menu_events_idx ON dinex_weekly_menu_events(weekly_menu_id,created_at);
+
+CREATE TABLE IF NOT EXISTS dinex_hospital_service_orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id uuid NOT NULL REFERENCES dinex_hospitals(id) ON DELETE RESTRICT,
+  service_date date NOT NULL,
+  meal_slot text NOT NULL CHECK (meal_slot IN ('tea','breakfast','lunch','eveningTea','dinner')),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed','cancelled')),
+  note text NOT NULL DEFAULT '',
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  confirmed_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  confirmed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (hospital_id,service_date,meal_slot),
+  CHECK (status<>'confirmed' OR (confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS dinex_hospital_service_order_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES dinex_hospital_service_orders(id) ON DELETE CASCADE,
+  dish_id uuid REFERENCES dinex_dishes(id) ON DELETE SET NULL,
+  description text NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 120),
+  requested_quantity integer NOT NULL CHECK (requested_quantity > 0),
+  confirmed_quantity integer CHECK (confirmed_quantity IS NULL OR confirmed_quantity >= 0),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_hospital_service_orders_date_idx ON dinex_hospital_service_orders(service_date,hospital_id,meal_slot);
+CREATE TABLE IF NOT EXISTS dinex_hospital_order_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES dinex_hospital_service_orders(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  event_type text NOT NULL CHECK (event_type IN ('created','corrected','confirmed','cancelled')),
+  reason text NOT NULL,
+  changes jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_hospital_order_events_idx ON dinex_hospital_order_events(order_id,created_at);
+
+-- Hospital invoices snapshot quantities and rates entered by staff; order quantities and catalogue rates are never copied implicitly.
+CREATE TABLE IF NOT EXISTS dinex_hospital_invoices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  invoice_number bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+  hospital_id uuid NOT NULL REFERENCES dinex_hospitals(id) ON DELETE RESTRICT,
+  period_start date NOT NULL,
+  period_end date NOT NULL,
+  subtotal numeric(12,2) NOT NULL CHECK (subtotal > 0),
+  tax_rate numeric(5,2) NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+  tax_amount numeric(12,2) NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
+  total numeric(12,2) NOT NULL CHECK (total > 0),
+  status text NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','voided')),
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  created_by uuid NOT NULL REFERENCES dinex_users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (period_end >= period_start)
+);
+CREATE INDEX IF NOT EXISTS dinex_hospital_invoices_party_period_idx ON dinex_hospital_invoices(hospital_id,period_start,period_end);
+CREATE TABLE IF NOT EXISTS dinex_hospital_invoice_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  invoice_id uuid NOT NULL REFERENCES dinex_hospital_invoices(id) ON DELETE RESTRICT,
+  hospital_order_id uuid NOT NULL REFERENCES dinex_hospital_service_orders(id) ON DELETE RESTRICT,
+  hospital_order_line_id uuid NOT NULL REFERENCES dinex_hospital_service_order_lines(id) ON DELETE RESTRICT,
+  service_date date NOT NULL,
+  meal_slot text NOT NULL CHECK (meal_slot IN ('tea','breakfast','lunch','eveningTea','dinner')),
+  description text NOT NULL,
+  billed_quantity integer NOT NULL CHECK (billed_quantity > 0),
+  unit_rate numeric(12,2) NOT NULL CHECK (unit_rate >= 0),
+  line_total numeric(12,2) NOT NULL CHECK (line_total > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(invoice_id,hospital_order_line_id),
+  UNIQUE(hospital_order_line_id)
+);
+CREATE INDEX IF NOT EXISTS dinex_hospital_invoice_lines_order_idx ON dinex_hospital_invoice_lines(hospital_order_id);
+CREATE TABLE IF NOT EXISTS dinex_hospital_payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_number bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+  hospital_id uuid NOT NULL REFERENCES dinex_hospitals(id) ON DELETE RESTRICT,
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL CHECK (method IN ('cash','upi','bank','other')),
+  reference text,
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  posted_by uuid NOT NULL REFERENCES dinex_users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_hospital_payment_allocations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id uuid NOT NULL REFERENCES dinex_hospital_payments(id) ON DELETE RESTRICT,
+  invoice_id uuid NOT NULL REFERENCES dinex_hospital_invoices(id) ON DELETE RESTRICT,
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(payment_id,invoice_id)
+);
+CREATE INDEX IF NOT EXISTS dinex_hospital_payment_allocations_invoice_idx ON dinex_hospital_payment_allocations(invoice_id);
+CREATE TABLE IF NOT EXISTS dinex_hospital_payment_reversals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id uuid NOT NULL UNIQUE REFERENCES dinex_hospital_payments(id) ON DELETE RESTRICT,
+  actor_user_id uuid NOT NULL REFERENCES dinex_users(id),
+  reason text NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dinex_suppliers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (length(trim(name)) BETWEEN 2 AND 160),
+  contact text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  address text NOT NULL DEFAULT '',
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_suppliers_name_active_idx ON dinex_suppliers(lower(trim(name))) WHERE active;
+
+CREATE TABLE IF NOT EXISTS dinex_supplier_purchases (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  purchase_number bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+  supplier_id uuid NOT NULL REFERENCES dinex_suppliers(id) ON DELETE RESTRICT,
+  purchased_on date NOT NULL,
+  status text NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
+  subtotal numeric(12,2) NOT NULL CHECK (subtotal > 0),
+  note text NOT NULL DEFAULT '',
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_supplier_purchases_supplier_date_idx ON dinex_supplier_purchases(supplier_id,purchased_on DESC);
+CREATE TABLE IF NOT EXISTS dinex_supplier_purchase_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  purchase_id uuid NOT NULL REFERENCES dinex_supplier_purchases(id) ON DELETE RESTRICT,
+  description text NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 160),
+  quantity numeric(12,3) NOT NULL CHECK (quantity > 0),
+  unit text NOT NULL CHECK (length(trim(unit)) BETWEEN 1 AND 24),
+  unit_rate numeric(12,2) NOT NULL CHECK (unit_rate >= 0),
+  line_total numeric(12,2) NOT NULL CHECK (line_total >= 0),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_supplier_purchase_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  purchase_id uuid NOT NULL REFERENCES dinex_supplier_purchases(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('posted','reversed')),
+  reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_supplier_payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_number bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+  supplier_id uuid NOT NULL REFERENCES dinex_suppliers(id) ON DELETE RESTRICT,
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL CHECK (method IN ('cash','upi','bank','other')),
+  status text NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
+  reference text,
+  note text,
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  posted_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_supplier_payment_allocations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id uuid NOT NULL REFERENCES dinex_supplier_payments(id) ON DELETE RESTRICT,
+  purchase_id uuid NOT NULL REFERENCES dinex_supplier_purchases(id) ON DELETE RESTRICT,
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(payment_id,purchase_id)
+);
+CREATE INDEX IF NOT EXISTS dinex_supplier_payment_allocations_purchase_idx ON dinex_supplier_payment_allocations(purchase_id);
+CREATE TABLE IF NOT EXISTS dinex_supplier_payment_reversals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id uuid NOT NULL UNIQUE REFERENCES dinex_supplier_payments(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  reason text NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_supplier_purchase_reversals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  purchase_id uuid NOT NULL UNIQUE REFERENCES dinex_supplier_purchases(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  reason text NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dinex_expenses (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_number bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+  incurred_on date NOT NULL,
+  category text NOT NULL CHECK (length(trim(category)) BETWEEN 2 AND 80),
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL CHECK (method IN ('cash','upi','bank','other')),
+  note text NOT NULL DEFAULT '',
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_expense_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_id uuid NOT NULL REFERENCES dinex_expenses(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('posted','reversed')),
+  reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_expenses_date_idx ON dinex_expenses(incurred_on DESC,created_at DESC);
+CREATE TABLE IF NOT EXISTS dinex_expense_reversals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_id uuid NOT NULL UNIQUE REFERENCES dinex_expenses(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  reason text NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE dinex_users ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 WITH existing_grants AS (
   SELECT u.id,
-    unnest(u.permissions || CASE u.role
-      WHEN 'admin' THEN ARRAY['users.view','users.create','users.update','users.delete','roles.manage','account.password_change']::text[]
-      WHEN 'manager' THEN ARRAY['users.view','users.update','account.password_change']::text[]
-      ELSE '{}'::text[] END) AS old_grant,
+    unnest(u.permissions) AS old_grant,
     u.role
   FROM dinex_users u
 ), mapped AS (
@@ -48,6 +319,7 @@ WITH existing_grants AS (
     WHEN 'orders.create' THEN 'orders.create'
     WHEN 'orders.update' THEN 'orders.update'
     WHEN 'orders.cancel' THEN 'orders.cancel'
+    WHEN 'orders.delete' THEN 'orders.delete'
     WHEN 'billing.create' THEN 'billing.create'
     WHEN 'billing.credit_note' THEN 'billing.credit_note'
     WHEN 'payments.record' THEN 'payments.record'
@@ -63,22 +335,39 @@ WITH existing_grants AS (
     WHEN 'account.password_change' THEN 'account.password_change'
     WHEN 'customers.view' THEN 'customers.view'
     WHEN 'customers.create' THEN 'customers.create'
+    WHEN 'customers.update' THEN 'customers.update'
+    WHEN 'customers.delete' THEN 'customers.delete'
     WHEN 'billing.view' THEN 'billing.view'
     WHEN 'payments.view' THEN 'payments.view'
     WHEN 'kitchen.view' THEN 'kitchen.view'
     WHEN 'kitchen.update' THEN 'kitchen.update'
     WHEN 'dashboard.view' THEN 'dashboard.view'
     WHEN 'hospitals.view' THEN 'hospitals.view'
+    WHEN 'hospitals.create' THEN 'hospitals.create'
+    WHEN 'hospitals.update' THEN 'hospitals.update'
+    WHEN 'hospitals.delete' THEN 'hospitals.delete'
     WHEN 'catering.view' THEN 'catering.view'
+    WHEN 'catering.create' THEN 'catering.create'
+    WHEN 'catering.update' THEN 'catering.update'
+    WHEN 'catering.cancel' THEN 'catering.cancel'
     WHEN 'cashbook.view' THEN 'cashbook.view'
     WHEN 'cashbook.create' THEN 'cashbook.create'
     WHEN 'cashbook.update' THEN 'cashbook.update'
     WHEN 'settings.view' THEN 'settings.view'
     WHEN 'settings.update' THEN 'settings.update'
     WHEN 'suppliers.view' THEN 'suppliers.view'
+    WHEN 'suppliers.create' THEN 'suppliers.create'
+    WHEN 'suppliers.update' THEN 'suppliers.update'
+    WHEN 'suppliers.delete' THEN 'suppliers.delete'
     WHEN 'purchases.view' THEN 'purchases.view'
+    WHEN 'purchases.create' THEN 'purchases.create'
+    WHEN 'purchases.update' THEN 'purchases.update'
+    WHEN 'purchases.receive' THEN 'purchases.receive'
     WHEN 'inventory.view' THEN 'inventory.view'
+    WHEN 'inventory.adjust' THEN 'inventory.adjust'
+    WHEN 'inventory.transfer' THEN 'inventory.transfer'
     WHEN 'reports.export' THEN 'reports.export'
+    WHEN 'menu.publish' THEN 'menu.publish'
     ELSE NULL END AS grant
   FROM existing_grants
   UNION ALL
@@ -101,6 +390,8 @@ WITH existing_grants AS (
   SELECT id, role, 'cashbook.update' FROM existing_grants WHERE old_grant='cashbook.edit'
 )
 UPDATE dinex_users u SET permissions=COALESCE((SELECT array_agg(DISTINCT mapped.grant ORDER BY mapped.grant)
+  FROM mapped WHERE mapped.id=u.id AND mapped.grant IS NOT NULL), '{}'::text[])
+WHERE u.permissions IS DISTINCT FROM COALESCE((SELECT array_agg(DISTINCT mapped.grant ORDER BY mapped.grant)
   FROM mapped WHERE mapped.id=u.id AND mapped.grant IS NOT NULL), '{}'::text[]);
 
 CREATE TABLE IF NOT EXISTS dinex_mess_customers (
@@ -205,6 +496,7 @@ CREATE TABLE IF NOT EXISTS dinex_individual_payments (
   method text NOT NULL CHECK (method IN ('cash','upi','bank','other')),
   source text NOT NULL DEFAULT 'staff' CHECK (source IN ('staff','legacy')),
   status text NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
+  customer_id uuid REFERENCES dinex_mess_customers(id) ON DELETE RESTRICT,
   reference text,
   note text,
   idempotency_key text NOT NULL UNIQUE,
@@ -214,19 +506,32 @@ CREATE TABLE IF NOT EXISTS dinex_individual_payments (
 );
 ALTER TABLE dinex_individual_payments ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'posted';
 ALTER TABLE dinex_individual_payments ADD COLUMN IF NOT EXISTS request_hash text;
+ALTER TABLE dinex_individual_payments ADD COLUMN IF NOT EXISTS customer_id uuid REFERENCES dinex_mess_customers(id) ON DELETE RESTRICT;
 ALTER TABLE dinex_individual_payments DROP CONSTRAINT IF EXISTS dinex_individual_payments_status_check;
 ALTER TABLE dinex_individual_payments ADD CONSTRAINT dinex_individual_payments_status_check CHECK (status IN ('posted','reversed'));
 CREATE INDEX IF NOT EXISTS dinex_individual_payments_created_idx ON dinex_individual_payments(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS dinex_individual_payment_allocation_batches (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_id uuid NOT NULL REFERENCES dinex_individual_payments(id) ON DELETE RESTRICT,
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS dinex_individual_payment_allocations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   payment_id uuid NOT NULL REFERENCES dinex_individual_payments(id),
   invoice_id uuid NOT NULL REFERENCES dinex_individual_order_invoices(id),
+  allocation_batch_id uuid REFERENCES dinex_individual_payment_allocation_batches(id) ON DELETE RESTRICT,
   amount numeric(12,2) NOT NULL CHECK (amount > 0),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE(payment_id, invoice_id)
+  created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE dinex_individual_payment_allocations DROP CONSTRAINT IF EXISTS dinex_individual_payment_allocations_payment_id_invoice_id_key;
+ALTER TABLE dinex_individual_payment_allocations ADD COLUMN IF NOT EXISTS allocation_batch_id uuid REFERENCES dinex_individual_payment_allocation_batches(id) ON DELETE RESTRICT;
 CREATE INDEX IF NOT EXISTS dinex_individual_payment_allocations_invoice_idx ON dinex_individual_payment_allocations(invoice_id);
+CREATE INDEX IF NOT EXISTS dinex_individual_payment_allocations_payment_idx ON dinex_individual_payment_allocations(payment_id);
 
 CREATE TABLE IF NOT EXISTS dinex_individual_payment_reversals (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -269,6 +574,17 @@ FROM dinex_individual_order_invoices i
 JOIN dinex_individual_payments p ON p.idempotency_key='legacy-invoice:' || i.id::text
 WHERE i.amount_paid > 0
   AND NOT EXISTS (SELECT 1 FROM dinex_individual_payment_allocations a WHERE a.payment_id=p.id AND a.invoice_id=i.id);
+
+UPDATE dinex_individual_payments p SET customer_id=source.customer_id
+FROM (
+  SELECT a.payment_id,(array_agg(DISTINCT o.customer_id))[1] AS customer_id
+  FROM dinex_individual_payment_allocations a
+  JOIN dinex_individual_order_invoices i ON i.id=a.invoice_id
+  JOIN dinex_individual_orders o ON o.id=i.order_id
+  GROUP BY a.payment_id
+  HAVING count(DISTINCT o.customer_id)=1
+) source
+WHERE p.id=source.payment_id AND p.customer_id IS NULL;
 
 COMMENT ON COLUMN dinex_individual_order_invoices.amount_paid IS 'Deprecated legacy value. Do not read or write; balances are derived from payment allocations.';
 COMMENT ON COLUMN dinex_individual_order_invoices.payment_method IS 'Deprecated legacy value. Do not read or write; payment methods belong to payment records.';

@@ -32,7 +32,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not post payment.';
     if (message === 'IDEMPOTENCY_CONFLICT') return jsonError('This idempotency key was already used for a different payment.', 409);
-    if (/required|valid|greater than zero|allocate|amount must|invoice|exceeds|supported/i.test(message)) return jsonError(message, /exceeds|only be allocated|outstanding|not found/.test(message) ? 409 : 400);
+    if (/required|valid|greater than zero|allocate|amount must|invoice|exceeds|supported|customer|unallocated/i.test(message)) return jsonError(message, /exceeds|only be allocated|outstanding|not found|match every invoice/.test(message) ? 409 : 400);
     console.error('Individual payment failed:', error);
     return jsonError('Could not post payment.', 500);
   }

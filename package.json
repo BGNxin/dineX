@@ -7,11 +7,15 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --env-file-if-exists=.env.local --experimental-strip-types --test tests/individual-order-domain.test.ts tests/superadmin-protection.integration.test.mjs",
+    "test": "node --env-file-if-exists=.env.local --experimental-strip-types --test tests/individual-order-domain.test.ts tests/superadmin-protection.integration.test.mjs tests/business-operations.integration.test.mjs",
+    "test:e2e": "npm run test:e2e:operations",
+    "test:e2e:operations": "node --env-file-if-exists=.env.local tests/business-operations.api.test.mjs",
+    "db:provision:test": "node --env-file=.env.local scripts/provision-superadmin-test-db.mjs",
     "test:orders:api": "node --env-file=.env.local --experimental-strip-types tests/individual-order-api-smoke.mjs",
     "db:provision": "node --env-file=.env.local scripts/provision-db.mjs",
     "db:migrate": "node --env-file=.env.local scripts/db-migrate.mjs",
-    "db:seed": "node --env-file=.env.local scripts/db-seed.mjs"
+    "db:seed": "node --env-file=.env.local scripts/db-seed.mjs",
+    "db:seed:demo": "node --env-file-if-exists=.env.local scripts/db-seed-demo.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.70.0",
@@ -31,4 +35,3 @@
     "postcss": "8.5.32"
   }
 }
-

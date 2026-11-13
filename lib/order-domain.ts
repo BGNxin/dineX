@@ -109,6 +109,24 @@ export function calculateIndividualInvoice(subtotal: number, input: unknown) {
   return { subtotal: fromMinor(subtotalPaise), discountAmount: fromMinor(discountAmountPaise), taxRate: fromMinor(taxRateHundredths), taxAmount: fromMinor(taxAmountPaise), total: fromMinor(totalPaise) };
 }
 
+export function normalizePaymentAllocations(value: unknown) {
+  if (!object(value)) throw new Error('Allocation details are required.');
+  const idempotencyKey = text(value.idempotencyKey, 128);
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) throw new Error('A valid idempotency key is required.');
+  const rawAllocations = value.allocations;
+  if (!Array.isArray(rawAllocations) || rawAllocations.length < 1 || rawAllocations.length > 100) throw new Error('Allocate an amount to between 1 and 100 invoices.');
+  const seen = new Set<string>();
+  const allocations = rawAllocations.map((raw) => {
+    if (!object(raw) || typeof raw.invoiceId !== 'string' || !UUID.test(raw.invoiceId) || seen.has(raw.invoiceId)) throw new Error('Each invoice must appear once in the allocation list.');
+    seen.add(raw.invoiceId);
+    const amountPaise = decimalToMinor(raw.amount, 'Allocation amount', 100000000000);
+    if (!amountPaise) throw new Error('Allocation amount must be greater than zero.');
+    return { invoiceId: raw.invoiceId, amount: fromMinor(amountPaise), amountPaise };
+  });
+  const totalPaise = allocations.reduce((sum, allocation) => sum + allocation.amountPaise, 0);
+  return { idempotencyKey, allocations, totalPaise };
+}
+
 export function normalizePayment(value: unknown) {
   if (!object(value)) throw new Error('Payment details are required.');
   const amountPaise = decimalToMinor(value.amount, 'Payment amount', 100000000000);
@@ -117,17 +135,12 @@ export function normalizePayment(value: unknown) {
   if (typeof method !== 'string' || !['cash', 'upi', 'bank', 'other'].includes(method)) throw new Error('Choose a supported payment method.');
   const idempotencyKey = text(value.idempotencyKey, 128);
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) throw new Error('A valid idempotency key is required.');
-  if (!Array.isArray(value.allocations) || value.allocations.length < 1 || value.allocations.length > 100) throw new Error('Allocate the payment across one or more invoices.');
-  const seen = new Set<string>();
-  const allocations = value.allocations.map((raw) => {
-    if (!object(raw) || typeof raw.invoiceId !== 'string' || !UUID.test(raw.invoiceId) || seen.has(raw.invoiceId)) throw new Error('Each invoice must appear once in the allocation list.');
-    seen.add(raw.invoiceId);
-    const amountPaise = decimalToMinor(raw.amount, 'Allocation amount', 100000000000);
-    if (!amountPaise) throw new Error('Allocation amount must be greater than zero.');
-    return { invoiceId: raw.invoiceId, amount: fromMinor(amountPaise), amountPaise };
-  });
-  if (allocations.reduce((sum, allocation) => sum + allocation.amountPaise, 0) !== amountPaise) throw new Error('Payment amount must equal the total invoice allocations.');
-  return { amount: fromMinor(amountPaise), method, idempotencyKey, allocations };
+  const allocations = value.allocations === undefined || value.allocations === null ? [] : normalizePaymentAllocations({
+    idempotencyKey: `${idempotencyKey.slice(0, 117)}:initial`, allocations: value.allocations,
+  }).allocations;
+  const allocatedPaise = allocations.reduce((sum, allocation) => sum + allocation.amountPaise, 0);
+  if (allocatedPaise > amountPaise) throw new Error('Invoice allocations cannot exceed the payment amount.');
+  return { amount: fromMinor(amountPaise), amountPaise, method, idempotencyKey, allocations, allocatedPaise, unallocatedPaise: amountPaise - allocatedPaise };
 }
 
 export function validateReason(value: unknown) {
