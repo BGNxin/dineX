@@ -1,0 +1,19 @@
+.ledgerActionForm {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8fbfa;
+}
+
+.ledgerActionForm p { margin: 0; }
+.ledgerActionForm .buttonRow { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 650px) {
+  .ledgerActionForm { padding: 10px; }
+  .ledgerActionForm .buttonRow { justify-content: stretch; }
+  .ledgerActionForm .buttonRow > button { flex: 1; }
+}

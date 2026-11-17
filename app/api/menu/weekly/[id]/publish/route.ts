@@ -4,7 +4,7 @@ import { jsonError, jsonOk } from '@/lib/server/http';
 
 type Context = { params: Promise<{ id: string }> };
 const menuSelect = `SELECT m.id,m.week_start::text AS "weekStart",m.status,m.published_at AS "publishedAt",m.created_at AS "createdAt",m.updated_at AS "updatedAt",
-  COALESCE(json_agg(json_build_object('id',i.id,'weekday',i.weekday,'mealSlot',i.meal_slot,'dishId',d.id,'dishName',d.name,'localName',d.local_name,'category',d.category,'available',i.available,'price',COALESCE(i.price_override,d.unit_rate)) ORDER BY i.weekday,i.meal_slot,d.name) FILTER(WHERE i.id IS NOT NULL),'[]'::json) AS items
+  COALESCE(json_agg(json_build_object('id',i.id,'weekday',i.weekday,'mealSlot',i.meal_slot,'dishId',d.id,'dishName',d.name,'localName',d.local_name,'category',d.category,'available',i.available,'isSpecial',i.is_special,'price',COALESCE(i.price_override,d.unit_rate)) ORDER BY i.weekday,i.meal_slot,d.name) FILTER(WHERE i.id IS NOT NULL),'[]'::json) AS items
   FROM dinex_weekly_menus m LEFT JOIN dinex_weekly_menu_items i ON i.weekly_menu_id=m.id LEFT JOIN dinex_dishes d ON d.id=i.dish_id`;
 
 export async function POST(request: Request, { params }: Context) {

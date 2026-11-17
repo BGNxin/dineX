@@ -17,9 +17,9 @@ Store recurring weekday menu entries for the five DINEX meal slots and provide a
 
 ## Data and rules
 
-`dinex_dishes` stores canonical dish identity, local-language name, category, optional reference unit rate and active status. `dinex_weekly_menus` is versioned by week and has draft/published/superseded states. `dinex_weekly_menu_items` stores weekday (Monday=1 through Sunday=7), meal slot, dish, explicit availability and an optional price override. Publication history is retained in `dinex_weekly_menu_events`.
+`dinex_dishes` stores canonical dish identity, local-language name, category, optional reference unit rate and active status. `dinex_weekly_menus` is versioned by week and has draft/published/superseded states. `dinex_weekly_menu_items` stores weekday (Monday=1 through Sunday=7), meal slot, dish, explicit availability, an optional price override and an optional special-of-the-day marker. At most one dish can be marked special per weekday in a weekly schedule; the database enforces this as well as the API. Publication history is retained in `dinex_weekly_menu_events`.
 
-The public endpoint returns only the published schedule for the requested week and only entries marked available whose dish remains active. An empty result means there is no published available menu for that date. Availability is manually scheduled; inventory is not consulted. Menu prices are nullable and are not an invoice or checkout price promise.
+The public endpoint returns only the published schedule for the requested week and only entries marked available whose dish remains active, including the special marker. The public home page highlights the marked dish with a distinct label and background. The menu date control spans the card width and initializes from the browser's local calendar date. An empty result means there is no published available menu for that date. Availability is manually scheduled; inventory is not consulted. Menu prices are nullable and are not an invoice or checkout price promise.
 
 ## Persistence and limitations
 

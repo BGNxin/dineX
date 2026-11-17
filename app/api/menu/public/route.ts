@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   monday.setUTCDate(day.getUTCDate() - (weekday - 1));
   const weekStart = monday.toISOString().slice(0, 10);
   try {
-    const { rows } = await db().query(`SELECT m.week_start::text AS "weekStart",i.weekday,i.meal_slot AS "mealSlot",d.id AS "dishId",d.name,d.local_name AS "localName",d.category,
+    const { rows } = await db().query(`SELECT m.week_start::text AS "weekStart",i.weekday,i.meal_slot AS "mealSlot",d.id AS "dishId",d.name,d.local_name AS "localName",d.category,i.is_special AS "isSpecial",
       COALESCE(i.price_override,d.unit_rate)::float8 AS price
       FROM dinex_weekly_menus m JOIN dinex_weekly_menu_items i ON i.weekly_menu_id=m.id
       JOIN dinex_dishes d ON d.id=i.dish_id

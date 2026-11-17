@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-Persist supplier accounts, actual recorded purchases, payments allocated to supplier purchases, supplier outstanding balances and manual expenses. This supplier payable ledger is distinct from individual customer receivables and the existing browser-local Udhaar/cashbook screens.
+Persist supplier accounts, actual recorded purchases, payments allocated to supplier purchases, supplier outstanding balances and manual expenses. Supplier payables are distinct from customer receivables in Udhaar. Posted expenses and payments also appear as source-linked movements in the PostgreSQL-backed Cashbook; the ledger does not duplicate those records.
 
 ## API and permissions
 
@@ -23,7 +23,9 @@ Expenses are separate outgoing cashbook records. They do not include sales recei
 
 ## Persistence and limitations
 
-The schema and APIs are implemented, and the latest `db/schema.sql` has been applied to the configured local `dinex` database. Isolated PostgreSQL tests and the HTTP operations harness cover supplier creation/ledger reads, purchase posting, explicit payment allocation, over-allocation rejection, idempotency, reversals and expense corrections. Existing Suppliers, Purchases, Udhaar, Payments and Cashbook UI still uses browser `localStorage` and is not wired to these APIs. Existing browser records remain untouched.
+The `/purchases` screen loads suppliers, purchases, supplier payments and calculated balances through PostgreSQL-backed APIs. It supports supplier creation/edit/deactivation, purchase entry, partial payment allocation to a purchase, payment reversals and purchase reversals. The isolated API suite verifies idempotency, allocation limits, balance calculation, reversals and screen availability. Existing browser demo records remain untouched.
+
+The `/cashbook` screen reads a PostgreSQL transaction projection and permits manual inflows and reasoned source-specific reversals. Expenses have PostgreSQL APIs with idempotent posting and reversal, but there is not yet a dedicated connected Expenses screen. The isolated API suite verifies Cashbook source aggregation, manual posting, search, idempotency, reversal balance offset and CSV export. The three Cashbook tables and indexes were applied as an additive change to the confirmed local development database; no existing business rows were changed. The repository schema runner still has no migration-version ledger and can apply unrelated permission normalization and legacy payment backfill, so do not treat this targeted change as a complete schema migration history.
 
 There is no inventory receipt/stock movement integration, purchase order workflow, unit conversion, supplier statement export, tax treatment, supplier credit terms, advances/unallocated supplier credit or bank reconciliation. No supplier payment allocation policy beyond explicit full allocation at posting is inferred.
 

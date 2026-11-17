@@ -30,7 +30,7 @@ export default function StaffLogin() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Could not sign in.');
-      await refreshSession();
+      if (!await refreshSession()) throw new Error('Sign-in succeeded, but DINEX could not verify your session. Please try again.');
       router.replace('/dashboard');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not sign in.');
@@ -44,7 +44,7 @@ export default function StaffLogin() {
     <Card>
       <div className="feature-note"><ShieldCheck size={22}/><div><b>Staff access</b><p>Use your DINEX username and password. Customer accounts and online orders remain with the third-party provider.</p></div></div>
       {reason === 'password-updated'&&<div className="success-note">Your password was updated. Sign in again with the new password.</div>}
-      {reason === 'session-ended'&&<div className="warning-note">Your session ended because your account or password changed. Please sign in again.</div>}
+      {reason === 'session-ended'&&<div className="warning-note">Your previous session is no longer valid. Please sign in again.</div>}
       <form onSubmit={submit} className="auth-form">
         <Field label="Username"><input required autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)}/></Field>
         <Field label="Password"><input required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)}/></Field>

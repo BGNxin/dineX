@@ -1,0 +1,193 @@
+.notice {
+  padding: 11px 13px;
+  border: 1px solid #d9eee5;
+  border-radius: 9px;
+  background: #eff9f4;
+  color: #147b65;
+  font-size: 12px;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: min(100%, 360px);
+}
+
+.inactiveToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -5px 0 15px;
+  color: #667b80;
+  font-size: 12px;
+}
+
+.inactiveToggle input {
+  width: 17px;
+  min-height: 17px;
+}
+
+.hospitalActions,
+.orderActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.loadMore {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
+.slotList {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.slot {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.slotHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.slotHeading > div {
+  display: grid;
+  gap: 4px;
+}
+
+.slotHeading b {
+  font-size: 13px;
+}
+
+.slotHeading small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.lines {
+  display: grid;
+  gap: 7px;
+  margin-top: 13px;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) repeat(3, minmax(85px, auto));
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.line > b {
+  overflow-wrap: anywhere;
+}
+
+.line > span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.line strong {
+  color: var(--ink);
+}
+
+.actionForm {
+  margin-top: 14px;
+  padding: 15px;
+  border: 1px solid #d9eee5;
+  border-radius: 12px;
+  background: #fbfdfc;
+}
+
+.actionLine {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  align-items: end;
+  gap: 0 12px;
+  padding: 8px 0 0;
+}
+
+.actionLine > b {
+  align-self: center;
+  padding-bottom: 13px;
+  font-size: 12px;
+}
+
+.history {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #f7faf9;
+}
+
+.history article {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.history article:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.history article > span,
+.history article p {
+  color: var(--muted);
+}
+
+.history article p {
+  margin: 0;
+}
+
+.history summary {
+  cursor: pointer;
+  color: var(--secondary);
+}
+
+.history pre {
+  max-width: 100%;
+  overflow: auto;
+  padding: 9px;
+  border-radius: 7px;
+  background: #fff;
+  font-size: 10px;
+}
+
+@media (max-width: 650px) {
+  .search {
+    min-width: 0;
+  }
+
+  .line {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .line > b {
+    grid-column: 1 / -1;
+  }
+
+  .slotHeading {
+    align-items: flex-start;
+  }
+}

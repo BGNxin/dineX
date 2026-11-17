@@ -29,7 +29,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [today, setToday] = useState('');
   const [signOutError, setSignOutError] = useState('');
-  const { store, update, ready, sessionUser, authError, refreshSession } = useStore();
+  const { store, update, ready, sessionUser, sessionEnded, authError, refreshSession } = useStore();
   const isStaff = !!sessionUser && store.sessionType === 'staff';
   const can = (permission: string) => hasUserPermission(sessionUser, permission);
   const signOut = async () => {
@@ -49,8 +49,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     setToday(new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date()));
   }, []);
   useEffect(() => {
-    if (ready && !isStaff && pathname !== '/' && pathname !== '/login') router.replace('/login?reason=session-ended');
-  }, [ready, isStaff, pathname, router]);
+    if (ready && !isStaff && !authError && pathname !== '/' && pathname !== '/login') {
+      router.replace(sessionEnded ? '/login?reason=session-ended' : '/login');
+    }
+  }, [ready, isStaff, sessionEnded, authError, pathname, router]);
 
   if (pathname === '/' || pathname === '/login') return <div className="public-layout"><PublicHeader staff={isStaff} onSignOut={signOut} businessName={sessionUser?.businessName}/>{signOutError&&<p className="error-note">{signOutError}</p>}{children}</div>;
   if (!ready || !isStaff) return <div className="public-layout"><PublicHeader staff={false} onSignOut={signOut}/><main className="public-gate"><span className="public-kicker">DINEX STAFF WORKSPACE</span><h1>Sign in to continue</h1><p>{authError || 'This area is for DINEX team members. The public menu is available to everyone.'}</p><Link className="btn primary" href="/login">Staff sign in <Icons.ArrowRight size={17}/></Link></main></div>;

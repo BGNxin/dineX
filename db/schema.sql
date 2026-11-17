@@ -82,6 +82,9 @@ CREATE TABLE IF NOT EXISTS dinex_weekly_menu_items (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (weekly_menu_id,weekday,meal_slot,dish_id)
 );
+ALTER TABLE dinex_weekly_menu_items ADD COLUMN IF NOT EXISTS is_special boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_weekly_menu_items_one_special_per_day_idx
+  ON dinex_weekly_menu_items(weekly_menu_id,weekday) WHERE is_special;
 CREATE INDEX IF NOT EXISTS dinex_weekly_menu_items_day_idx ON dinex_weekly_menu_items(weekly_menu_id,weekday,meal_slot);
 CREATE TABLE IF NOT EXISTS dinex_weekly_menu_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -99,16 +102,26 @@ CREATE TABLE IF NOT EXISTS dinex_hospital_service_orders (
   hospital_id uuid NOT NULL REFERENCES dinex_hospitals(id) ON DELETE RESTRICT,
   service_date date NOT NULL,
   meal_slot text NOT NULL CHECK (meal_slot IN ('tea','breakfast','lunch','eveningTea','dinner')),
-  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed','cancelled')),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed','fulfilled','cancelled')),
   note text NOT NULL DEFAULT '',
   created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
   confirmed_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
   confirmed_at timestamptz,
+  fulfilled_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  fulfilled_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (hospital_id,service_date,meal_slot),
-  CHECK (status<>'confirmed' OR (confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL))
+  CONSTRAINT dinex_hospital_service_orders_confirmed_metadata_check CHECK (status<>'confirmed' OR (confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL)),
+  CONSTRAINT dinex_hospital_service_orders_fulfilled_metadata_check CHECK (status<>'fulfilled' OR (fulfilled_at IS NOT NULL AND fulfilled_by IS NOT NULL))
 );
+-- Forward-compatible additions for databases created before fulfilment tracking.
+ALTER TABLE dinex_hospital_service_orders ADD COLUMN IF NOT EXISTS fulfilled_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL;
+ALTER TABLE dinex_hospital_service_orders ADD COLUMN IF NOT EXISTS fulfilled_at timestamptz;
+ALTER TABLE dinex_hospital_service_orders DROP CONSTRAINT IF EXISTS dinex_hospital_service_orders_status_check;
+ALTER TABLE dinex_hospital_service_orders ADD CONSTRAINT dinex_hospital_service_orders_status_check CHECK (status IN ('draft','confirmed','fulfilled','cancelled'));
+ALTER TABLE dinex_hospital_service_orders DROP CONSTRAINT IF EXISTS dinex_hospital_service_orders_fulfilled_metadata_check;
+ALTER TABLE dinex_hospital_service_orders ADD CONSTRAINT dinex_hospital_service_orders_fulfilled_metadata_check CHECK (status<>'fulfilled' OR (fulfilled_at IS NOT NULL AND fulfilled_by IS NOT NULL));
 CREATE TABLE IF NOT EXISTS dinex_hospital_service_order_lines (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES dinex_hospital_service_orders(id) ON DELETE CASCADE,
@@ -116,18 +129,22 @@ CREATE TABLE IF NOT EXISTS dinex_hospital_service_order_lines (
   description text NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 120),
   requested_quantity integer NOT NULL CHECK (requested_quantity > 0),
   confirmed_quantity integer CHECK (confirmed_quantity IS NULL OR confirmed_quantity >= 0),
+  fulfilled_quantity integer CHECK (fulfilled_quantity IS NULL OR fulfilled_quantity >= 0),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE dinex_hospital_service_order_lines ADD COLUMN IF NOT EXISTS fulfilled_quantity integer CHECK (fulfilled_quantity IS NULL OR fulfilled_quantity >= 0);
 CREATE INDEX IF NOT EXISTS dinex_hospital_service_orders_date_idx ON dinex_hospital_service_orders(service_date,hospital_id,meal_slot);
 CREATE TABLE IF NOT EXISTS dinex_hospital_order_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES dinex_hospital_service_orders(id) ON DELETE RESTRICT,
   actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
-  event_type text NOT NULL CHECK (event_type IN ('created','corrected','confirmed','cancelled')),
+  event_type text NOT NULL CHECK (event_type IN ('created','corrected','confirmed','fulfilled','cancelled')),
   reason text NOT NULL,
   changes jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE dinex_hospital_order_events DROP CONSTRAINT IF EXISTS dinex_hospital_order_events_event_type_check;
+ALTER TABLE dinex_hospital_order_events ADD CONSTRAINT dinex_hospital_order_events_event_type_check CHECK (event_type IN ('created','corrected','confirmed','fulfilled','cancelled'));
 CREATE INDEX IF NOT EXISTS dinex_hospital_order_events_idx ON dinex_hospital_order_events(order_id,created_at);
 
 -- Hospital invoices snapshot quantities and rates entered by staff; order quantities and catalogue rates are never copied implicitly.
@@ -588,3 +605,41 @@ WHERE p.id=source.payment_id AND p.customer_id IS NULL;
 
 COMMENT ON COLUMN dinex_individual_order_invoices.amount_paid IS 'Deprecated legacy value. Do not read or write; balances are derived from payment allocations.';
 COMMENT ON COLUMN dinex_individual_order_invoices.payment_method IS 'Deprecated legacy value. Do not read or write; payment methods belong to payment records.';
+
+CREATE TABLE IF NOT EXISTS dinex_cashbook_entries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entry_number bigserial UNIQUE NOT NULL,
+  direction text NOT NULL CHECK (direction IN ('in','out')),
+  category text NOT NULL CHECK (length(btrim(category)) BETWEEN 2 AND 80),
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL CHECK (method IN ('cash','upi','bank','other')),
+  reference text,
+  note text,
+  occurred_on date NOT NULL,
+  status text NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dinex_cashbook_entry_reversals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entry_id uuid NOT NULL UNIQUE REFERENCES dinex_cashbook_entries(id) ON DELETE RESTRICT,
+  actor_user_id uuid NOT NULL REFERENCES dinex_users(id) ON DELETE RESTRICT,
+  reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 5 AND 500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dinex_cashbook_entry_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entry_id uuid NOT NULL REFERENCES dinex_cashbook_entries(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('posted','reversed')),
+  reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS dinex_cashbook_entries_date_idx ON dinex_cashbook_entries(occurred_on DESC,entry_number DESC);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_entries_direction_method_idx ON dinex_cashbook_entries(direction,method,status);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_entry_events_entry_idx ON dinex_cashbook_entry_events(entry_id,created_at);

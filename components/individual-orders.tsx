@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Card, Empty, Field, SectionTitle } from '@/components/ui';
+import { LoadingState } from '@/components/loading-state';
 import { money, type Dish } from '@/lib/data';
 import { useStore } from '@/lib/store';
 import { hasUserPermission } from '@/lib/permissions';
@@ -25,6 +26,7 @@ export function IndividualOrders(){
   const {store,sessionUser}=useStore();
   const [customers,setCustomers]=useState<Customer[]>([]);const [customerQuery,setCustomerQuery]=useState('');const [customersMore,setCustomersMore]=useState(false);const [customersOffset,setCustomersOffset]=useState(0);
   const [orders,setOrders]=useState<IndividualOrder[]>([]);const [ordersMore,setOrdersMore]=useState(false);const [ordersOffset,setOrdersOffset]=useState(0);
+  const [ordersLoading,setOrdersLoading]=useState(true);
   const [customerId,setCustomerId]=useState('');const [serviceDate,setServiceDate]=useState(localDate);const [mealSlot,setMealSlot]=useState('lunch');
   const [lines,setLines]=useState<Line[]>([{dishId:'',description:'',quantity:1,unitRate:0}]);const [editingId,setEditingId]=useState('');const [editReason,setEditReason]=useState('');
   const [newCustomer,setNewCustomer]=useState(false);const [customerName,setCustomerName]=useState('');const [phone,setPhone]=useState('');const [possibleMatches,setPossibleMatches]=useState<Customer[]>([]);const [duplicateConfirmed,setDuplicateConfirmed]=useState('');
@@ -40,8 +42,10 @@ export function IndividualOrders(){
   },[]);
   const loadOrders=useCallback(async(offset=0,append=false)=>{
     const params=new URLSearchParams({offset:String(offset)});if(showArchived)params.set('includeArchived','true');if(sourceFilter)params.set('source',sourceFilter);if(statusFilter)params.set('status',statusFilter);if(dateFilter)params.set('serviceDate',dateFilter);if(mealSlotFilter)params.set('mealSlot',mealSlotFilter);if(orderQuery.trim())params.set('q',orderQuery.trim());
-    const data=await fetch(`/api/orders?${params}`,{cache:'no-store'}).then(responseJson);
-    setOrders((current)=>append?[...current,...data.orders]:data.orders);setOrdersMore(data.hasMore);setOrdersOffset(data.nextOffset);
+    setOrdersLoading(true);
+    try { const data=await fetch(`/api/orders?${params}`,{cache:'no-store'}).then(responseJson);
+      setOrders((current)=>append?[...current,...data.orders]:data.orders);setOrdersMore(data.hasMore);setOrdersOffset(data.nextOffset);
+    } finally { setOrdersLoading(false); }
   },[sourceFilter,statusFilter,dateFilter,mealSlotFilter,orderQuery,showArchived]);
   useEffect(()=>{if(!canCreate)return;const timer=setTimeout(()=>{void loadCustomers(customerQuery,0).catch((reason)=>setError(reason.message));},250);return()=>clearTimeout(timer);},[customerQuery,loadCustomers,canCreate]);
   useEffect(()=>{const timer=setTimeout(()=>{void loadOrders(0).catch((reason)=>setError(reason.message));},150);return()=>clearTimeout(timer);},[loadOrders]);
@@ -92,7 +96,7 @@ export function IndividualOrders(){
     </Card>}
     {error&&<div className="error-note" role="alert">{error}</div>}{notice&&<div className="notice" role="status">{notice}</div>}
     <Card><SectionTitle title="Individual order queue" action={<div className="order-filters"><input aria-label="Search orders" placeholder="Search customer or order" value={orderQuery} onChange={(event)=>setOrderQuery(event.target.value)}/><input aria-label="Filter service date" type="date" value={dateFilter} onChange={(event)=>setDateFilter(event.target.value)}/><select aria-label="Filter meal slot" value={mealSlotFilter} onChange={(event)=>setMealSlotFilter(event.target.value)}><option value="">All meal slots</option>{mealSlots.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select><select aria-label="Filter order source" value={sourceFilter} onChange={(event)=>setSourceFilter(event.target.value)}><option value="">All sources</option><option value="staff">Staff entered</option><option value="provider">External provider</option></select><select aria-label="Filter order status" value={statusFilter} onChange={(event)=>setStatusFilter(event.target.value)}><option value="">All statuses</option>{statuses.map((status)=><option key={status}>{status}</option>)}</select>{canArchive&&<label className="permission-item"><span>Include archived</span><input type="checkbox" checked={showArchived} onChange={(event)=>setShowArchived(event.target.checked)}/></label>}</div>}/>
-      {!orders.length?<Empty title="No individual orders found" description="Staff-entered and provider orders appear together here."/>:<div className="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Service</th><th>Items</th><th>Source</th><th>Order status</th><th>Order value</th><th>Invoice balance</th><th>Actions</th></tr></thead><tbody>{orders.map((order)=><tr key={order.id}>
+      {ordersLoading&&!orders.length?<LoadingState label="Loading staff and provider orders…" variant="rows" count={4}/>:!orders.length?<Empty title="No individual orders found" description="Staff-entered and provider orders appear together here."/>:<div className="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Service</th><th>Items</th><th>Source</th><th>Order status</th><th>Order value</th><th>Invoice balance</th><th>Actions</th></tr></thead><tbody>{orders.map((order)=><tr key={order.id}>
         <td className="strong">{order.order_number}</td><td><b>{order.customer_name}</b><small className="table-sub">{order.phone||'No contact number'}</small></td><td>{order.service_date}<small className="table-sub">{mealSlots.find(([key])=>key===order.meal_slot)?.[1]??order.meal_slot}</small></td><td>{order.lines.map((line)=>`${line.quantity} × ${line.description}`).join(', ')}</td><td><Badge tone={order.source==='provider'?'blue':'neutral'}>{order.source==='provider'?`Provider · ${order.provider}`:'Staff entered'}</Badge>{order.provider_order_id&&<small className="table-sub">Ref {order.provider_order_id}</small>}</td><td><Badge tone={order.archived_at?'neutral':['Delivered','Ready'].includes(order.status)?'success':['Rejected','Cancelled'].includes(order.status)?'danger':'warning'}>{order.archived_at?'Archived':order.status}</Badge></td><td>{money(order.subtotal)}</td><td>{order.invoice?money(order.invoice.balance):'Not invoiced'}</td><td><div className="button-row">{order.archived_at&&canArchive&&<Button type="button" variant="secondary" onClick={()=>void restoreOrder(order)}>Restore</Button>}{!order.archived_at&&canUpdate&&['New','Accepted'].includes(order.status)&&!order.invoice&&<Button type="button" variant="secondary" onClick={()=>editOrder(order)}>Correct</Button>}{!order.archived_at&&canCancel&&['New','Accepted'].includes(order.status)&&(!order.invoice||(order.invoice.paid===0&&order.invoice.credited>=order.invoice.total))&&<Button type="button" variant="danger" onClick={()=>{setCancelOrder(order);setCancelReason('');}}>Cancel</Button>}{!order.archived_at&&canArchive&&['New','Accepted'].includes(order.status)&&!order.invoice&&<Button type="button" variant="danger" onClick={()=>void archiveOrder(order)}>Archive</Button>}</div></td>
       </tr>)}</tbody></table></div>}
       {ordersMore&&<Button type="button" variant="secondary" onClick={()=>void loadOrders(ordersOffset,true)}>Load more orders</Button>}

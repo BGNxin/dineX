@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Card, Empty, Field, SectionTitle } from '@/components/ui';
+import { LoadingState } from '@/components/loading-state';
 import { money } from '@/lib/data';
 import { calculateIndividualInvoice, decimalToMinor } from '@/lib/order-domain';
 import { useStore } from '@/lib/store';
@@ -22,10 +23,12 @@ export function IndividualOrderBilling(){
   const [allocations,setAllocations]=useState<Record<string,string>>({});const [paymentMethod,setPaymentMethod]=useState('cash');const [paymentReference,setPaymentReference]=useState('');
   const [creditTarget,setCreditTarget]=useState<InvoiceRow|null>(null);const [creditAmount,setCreditAmount]=useState('');const [creditReason,setCreditReason]=useState('');
   const [reverseTarget,setReverseTarget]=useState<PaymentRow|null>(null);const [reverseReason,setReverseReason]=useState('');
-  const [error,setError]=useState('');const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [invoiceQuery,setInvoiceQuery]=useState('');
+  const [error,setError]=useState('');const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [invoiceQuery,setInvoiceQuery]=useState('');const [loading,setLoading]=useState(true);
   const can=(permission:string)=>hasUserPermission(sessionUser,permission);
   const canInvoice=can('billing.create');const canViewOrders=can('orders.view');const canViewLedger=can('payments.view')||can('billing.view');const canRecordPayment=can('payments.record');const canReverse=can('payments.reverse');const canCredit=can('billing.credit_note');
   const refresh=useCallback(async()=>{
+    setLoading(true);
+    try {
     const [orderData,financeData]=await Promise.all([
       canInvoice&&canViewOrders?fetch('/api/orders',{cache:'no-store'}).then(result):Promise.resolve({orders:[],hasMore:false,nextOffset:0}),
       canViewLedger?fetch('/api/payments',{cache:'no-store'}).then(result):Promise.resolve({invoices:[],payments:[]}),
@@ -33,6 +36,7 @@ export function IndividualOrderBilling(){
     setOrders(orderData.orders);setOrdersMore(orderData.hasMore);setOrdersOffset(orderData.nextOffset);
     setInvoices(financeData.invoices);setInvoicesMore(financeData.hasMore);setInvoiceOffset(financeData.nextOffset);
     setPayments(financeData.payments);setPaymentsMore(financeData.hasMorePayments);setPaymentsOffset(financeData.nextPaymentsOffset);
+    } finally { setLoading(false); }
   },[canInvoice,canRecordPayment,canReverse,canCredit]);
   useEffect(()=>{void refresh().catch((e)=>setError(e.message));},[refresh]);
   const invoicePreview=selected&&taxRate!==null?(()=>{try{return calculateIndividualInvoice(selected.subtotal,{taxRate});}catch{return null}})():null;
@@ -49,6 +53,7 @@ export function IndividualOrderBilling(){
   const issueCreditNote=async()=>{if(!creditTarget)return;setBusy(true);setError('');try{await fetch(`/api/invoices/${creditTarget.id}/credit-notes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount:Number(creditAmount),reason:creditReason,idempotencyKey:window.crypto.randomUUID()})}).then(result);setCreditTarget(null);setCreditAmount('');setCreditReason('');setNotice(`Credit note issued for ${creditTarget.number}.`);await refresh();}catch(e){setError(e instanceof Error?e.message:'Could not issue credit note.');}finally{setBusy(false)}};
   const reversePayment=async()=>{if(!reverseTarget)return;setBusy(true);setError('');try{await fetch(`/api/payments/${reverseTarget.id}/reversal`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason:reverseReason})}).then(result);setReverseTarget(null);setReverseReason('');setNotice(`Payment ${reverseTarget.number} reversed. Related invoice balances were recalculated.`);await refresh();}catch(e){setError(e instanceof Error?e.message:'Could not reverse payment.');}finally{setBusy(false)}};
 
+  if(loading&&!orders.length&&!invoices.length&&!payments.length)return <LoadingState label="Loading invoices, orders and payment balances…" variant="menu" count={3}/>;
   return <div className="stack individual-order-billing">
     {error&&<div className="error-note" role="alert">{error}</div>}{notice&&<div className="notice" role="status">{notice}</div>}
     {canInvoice&&<Card><SectionTitle title="Orders available for explicit invoicing"/><p className="muted small">Issuing an invoice is a separate owner-authorized action. Order status never creates an invoice; the invoice records the amount owed only.</p>

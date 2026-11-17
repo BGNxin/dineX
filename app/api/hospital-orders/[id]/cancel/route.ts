@@ -17,7 +17,9 @@ export async function POST(request: Request, { params }: Context) {
     await client.query('BEGIN');
     const order = await client.query('SELECT status FROM dinex_hospital_service_orders WHERE id=$1 FOR UPDATE', [id]);
     if (!order.rows[0]) { await client.query('ROLLBACK'); return jsonError('Hospital meal order not found.', 404); }
-    if (order.rows[0].status !== 'draft') { await client.query('ROLLBACK'); return jsonError('Only draft hospital orders can be cancelled until post-confirmation rules are agreed.', 409); }
+    if (!['draft', 'confirmed'].includes(order.rows[0].status)) { await client.query('ROLLBACK'); return jsonError('Only draft or confirmed hospital orders can be cancelled before fulfilment.', 409); }
+    const invoiced = await client.query('SELECT 1 FROM dinex_hospital_invoice_lines WHERE hospital_order_id=$1 LIMIT 1', [id]);
+    if (invoiced.rowCount) { await client.query('ROLLBACK'); return jsonError('An invoiced hospital order cannot be cancelled; correct the financial record through the billing workflow.', 409); }
     await client.query(`UPDATE dinex_hospital_service_orders SET status='cancelled',updated_at=now() WHERE id=$1`, [id]);
     await client.query(`INSERT INTO dinex_hospital_order_events(order_id,actor_user_id,event_type,reason) VALUES($1,$2,'cancelled',$3)`, [id, actor.id, reason]);
     await client.query('COMMIT');

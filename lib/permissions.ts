@@ -54,7 +54,7 @@ export const ownerControlledPermissions = new Set<string>(['billing.create', 'bi
 export const navPermissions: Record<string, Permission> = {
   '/dashboard': 'dashboard.view', '/hospitals': 'hospitals.view', '/canteen': 'hospitals.view', '/catering': 'catering.view',
   '/cloud-kitchen': 'kitchen.view', '/orders': 'orders.view', '/billing': 'billing.view', '/udhaar': 'payments.view',
-  '/payments': 'payments.view', '/cashbook': 'cashbook.view', '/dishes': 'menu.view', '/menu': 'menu.view',
+  '/payments': 'payments.view', '/purchases': 'purchases.view', '/cashbook': 'cashbook.view', '/dishes': 'menu.view', '/menu': 'menu.view',
   '/reports': 'reports.view', '/users': 'users.view', '/settings': 'settings.view',
 };
 

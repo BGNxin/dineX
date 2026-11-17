@@ -77,10 +77,12 @@ export function parseLines(value: unknown) {
   });
 }
 
-export function parseWeeklyMenuItems(value: unknown) {
+type WeeklyMenuItem = { weekday: number; mealSlot: string; dishId: string; available: boolean; isSpecial: boolean; priceOverride: number | null };
+
+export function parseWeeklyMenuItems(value: unknown): WeeklyMenuItem[] {
   if (!Array.isArray(value) || value.length > 300) throw new Error('Menu items must be a list of at most 300 entries.');
   const seen = new Set<string>();
-  return value.map((entry, index) => {
+  const items = value.map((entry, index): WeeklyMenuItem => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`Menu item ${index + 1} is invalid.`);
     const item = entry as Record<string, unknown>;
     const weekday = Number(item.weekday);
@@ -88,6 +90,7 @@ export function parseWeeklyMenuItems(value: unknown) {
     if (typeof item.mealSlot !== 'string' || !mealSlots.includes(item.mealSlot as typeof mealSlots[number])) throw new Error(`Menu item ${index + 1} has an unsupported meal slot.`);
     if (typeof item.dishId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.dishId)) throw new Error(`Menu item ${index + 1} needs a valid dish.`);
     if (item.available !== undefined && typeof item.available !== 'boolean') throw new Error(`Menu item ${index + 1} availability must be true or false.`);
+    if (item.isSpecial !== undefined && typeof item.isSpecial !== 'boolean') throw new Error(`Menu item ${index + 1} special marker must be true or false.`);
     const key = `${weekday}:${item.mealSlot}:${item.dishId}`;
     if (seen.has(key)) throw new Error('A dish may appear only once per weekday and meal slot.');
     seen.add(key);
@@ -96,9 +99,17 @@ export function parseWeeklyMenuItems(value: unknown) {
       mealSlot: item.mealSlot,
       dishId: item.dishId,
       available: item.available !== false,
+      isSpecial: item.isSpecial === true,
       priceOverride: item.priceOverride === undefined || item.priceOverride === null || item.priceOverride === '' ? null : validMoney(item.priceOverride, `Menu item ${index + 1} price`, true),
     };
   });
+  const specialDays = new Set<number>();
+  for (const item of items) {
+    if (!item.isSpecial) continue;
+    if (specialDays.has(item.weekday)) throw new Error('Only one special dish can be highlighted per day.');
+    specialDays.add(item.weekday);
+  }
+  return items;
 }
 
 export function lineTotal(lines: ReturnType<typeof parseLines>) {

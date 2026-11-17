@@ -1,0 +1,101 @@
+.region {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--muted, #72858a);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border: 2px solid #d6ebe4;
+  border-top-color: #119981;
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+
+.blocks {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 2), minmax(0, 1fr));
+  gap: 16px;
+}
+
+.block {
+  min-width: 0;
+  min-height: 136px;
+  padding: 18px;
+  overflow: hidden;
+  border: 1px solid var(--line, #e2eeeb);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fff, #fbfdfc);
+  box-shadow: 0 5px 18px rgba(22, 63, 56, 0.035);
+}
+
+.specialBlocks { width: 100%; }
+.specialBlock {
+  display: flex;
+  min-height: 164px;
+  align-items: center;
+  gap: 17px;
+  padding: 22px 26px;
+  border: 1px solid #efdca5;
+  border-left: 5px solid #dfa51c;
+  border-radius: 17px;
+  background: linear-gradient(105deg, #fff9e8, #fffdf7 75%, #faf8ef);
+  box-shadow: 0 9px 23px rgba(159, 116, 25, 0.07);
+}
+.specialIcon {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  border-radius: 14px;
+  background: linear-gradient(100deg, #f4e6bf 20%, #fff8e6 38%, #f4e6bf 58%);
+  background-size: 220% 100%;
+  animation: shimmer 1.45s ease-in-out infinite;
+}
+.specialCopy { flex: 1; min-width: 0; }
+.specialCopy .line { margin-block: 9px 13px; }
+
+.line {
+  height: 11px;
+  margin: 8px 0 14px;
+  border-radius: 99px;
+  background: linear-gradient(100deg, #edf4f1 20%, #f8fbf9 38%, #edf4f1 58%);
+  background-size: 220% 100%;
+  animation: shimmer 1.45s ease-in-out infinite;
+}
+
+.line:nth-child(2) { width: 68%; }
+.line:nth-child(3) { width: 86%; }
+.line:nth-child(4) { width: 48%; }
+.line.short { width: 34%; height: 8px; }
+
+.page {
+  padding: 18px 0 30px;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes shimmer { to { background-position: -220% 0; } }
+
+@media (max-width: 700px) {
+  .blocks { grid-template-columns: 1fr; gap: 11px; }
+  .block { min-height: 112px; padding: 15px; }
+  .specialBlock { min-height: 144px; gap: 12px; padding: 16px; }
+  .specialIcon { width: 38px; height: 38px; flex-basis: 38px; }
+  .status { min-height: 40px; font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .line, .specialIcon { animation: none; }
+}
