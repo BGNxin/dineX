@@ -15,7 +15,7 @@ const slots:Record<string,string>={tea:'Tea',breakfast:'Breakfast',lunch:'Lunch'
 async function result(response:Response){const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.error||'Could not complete request.');return body;}
 
 export function IndividualOrderBilling(){
-  const {store,sessionUser}=useStore();
+  const {sessionUser}=useStore();
   const [orders,setOrders]=useState<OrderRow[]>([]);const [ordersMore,setOrdersMore]=useState(false);const [ordersOffset,setOrdersOffset]=useState(0);
   const [invoices,setInvoices]=useState<InvoiceRow[]>([]);const [invoicesMore,setInvoicesMore]=useState(false);const [invoiceOffset,setInvoiceOffset]=useState(0);
   const [payments,setPayments]=useState<PaymentRow[]>([]);const [paymentsMore,setPaymentsMore]=useState(false);const [paymentsOffset,setPaymentsOffset]=useState(0);

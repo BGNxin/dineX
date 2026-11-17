@@ -6,6 +6,7 @@ import { PageHeader, Card, Stat, Field, Button, Badge, FlowIcon, Empty } from '@
 import { LoadingState } from '@/components/loading-state';
 import { money } from '@/lib/data';
 import { useStore } from '@/lib/store';
+import { hasUserPermission } from '@/lib/permissions';
 
 type Entry = { id: string; source: string; sourceId: string; kind: 'in' | 'out'; category: string; amount: number; method: string; reference: string; note: string; date: string; createdAt: string; actorName: string | null; reversed: boolean };
 type Summary = { balance: number; inflow: number; outflow: number; cash_balance: number };
@@ -26,11 +27,17 @@ export default function Cashbook() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [showExpenseForm, setShowExpenseForm] = useState(false);
   const [category, setCategory] = useState('Owner investment');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
   const [date, setDate] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [note, setNote] = useState('');
+  const [expenseCategory, setExpenseCategory] = useState('Ingredients');
+  const [expenseAmount, setExpenseAmount] = useState('');
+  const [expenseMethod, setExpenseMethod] = useState('cash');
+  const [expenseDate, setExpenseDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [expenseNote, setExpenseNote] = useState('');
   const [reversing, setReversing] = useState('');
   const [reason, setReason] = useState('');
 
@@ -65,6 +72,17 @@ export default function Cashbook() {
     finally { setSaving(false); }
   }
 
+  async function createExpense(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError('');
+    try {
+      const response = await fetch('/api/expenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ incurredOn: expenseDate, category: expenseCategory, amount: expenseAmount, method: expenseMethod, note: expenseNote, idempotencyKey: crypto.randomUUID() }) });
+      const body = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(body.error || 'Could not record this expense.');
+      setShowExpenseForm(false); setExpenseAmount(''); setExpenseNote(''); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not record this expense.'); }
+    finally { setSaving(false); }
+  }
+
   async function reverse(entry: Entry) {
     if (!reason.trim()) return;
     setSaving(true); setError('');
@@ -80,7 +98,7 @@ export default function Cashbook() {
   }
 
   return <>
-    <PageHeader title="Cashbook" subtitle="Review recorded business inflows and outflows." actions={sessionUser && (sessionUser.role === 'superadmin' || sessionUser.permissions.includes('cashbook.create')) ? <Button onClick={() => setShowForm(value => !value)}><Plus size={17} /> Record inflow</Button> : undefined} />
+    <PageHeader title="Cashbook" subtitle="Review persisted inflows, expenses and posted payments." actions={hasUserPermission(sessionUser, 'cashbook.create') ? <div className="button-row"><Button onClick={() => { setShowForm(value => !value); setShowExpenseForm(false); }}><Plus size={17} /> Record inflow</Button><Button variant="secondary" onClick={() => { setShowExpenseForm(value => !value); setShowForm(false); }}><ArrowUpRight size={17} /> Record expense</Button></div> : undefined} />
     <div className="stats-grid">
       <Stat label="Total inflow" value={money(summary.inflow)} icon={ArrowDownLeft} />
       <Stat label="Total outflow" value={money(summary.outflow)} icon={ArrowUpRight} tone="amber" />
@@ -98,6 +116,18 @@ export default function Cashbook() {
         <Field label="Description"><input required minLength={3} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></Field>
       </div>
       <div className="button-row"><Button type="button" variant="secondary" onClick={() => setShowForm(false)}>Cancel</Button><Button disabled={saving || !amount || Number(amount) <= 0}>{saving ? 'Saving…' : 'Record inflow'}</Button></div>
+    </form></Card>}
+
+    {showExpenseForm && <Card className="editor"><form onSubmit={createExpense}>
+      <h2>Record an expense</h2><p className="muted small">This creates a PostgreSQL expense entry. The cashbook balance updates from the posted expense and any later reversal.</p>
+      <div className="form-grid">
+        <Field label="Category"><input required minLength={2} maxLength={80} value={expenseCategory} onChange={event => setExpenseCategory(event.target.value)} /></Field>
+        <Field label="Amount (₹)"><input required type="number" min="0.01" step="0.01" value={expenseAmount} onChange={event => setExpenseAmount(event.target.value)} /></Field>
+        <Field label="Method"><select value={expenseMethod} onChange={event => setExpenseMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="other">Other</option></select></Field>
+        <Field label="Date"><input required type="date" value={expenseDate} onChange={event => setExpenseDate(event.target.value)} /></Field>
+        <Field label="Description"><input required minLength={3} maxLength={500} value={expenseNote} onChange={event => setExpenseNote(event.target.value)} /></Field>
+      </div>
+      <div className="button-row"><Button type="button" variant="secondary" onClick={() => setShowExpenseForm(false)}>Cancel</Button><Button disabled={saving || !expenseAmount || Number(expenseAmount) <= 0}>{saving ? 'Saving…' : 'Save expense'}</Button></div>
     </form></Card>}
 
     <Card>
@@ -130,6 +160,6 @@ export default function Cashbook() {
         {hasMore && <div className="button-row"><Button variant="secondary" disabled={loading} onClick={() => void load(offset, true)}>Load more</Button></div>}
       </>}
     </Card>
-    <p className="demo-note">Cashbook is a ledger view of persisted transactions. Outflows must be recorded in Expenses; payments appear here from their source module.</p>
+    <p className="demo-note">Cashbook is a ledger view of persisted transactions. Reversals preserve the source record and its audit history; invoice and supplier allocations are managed in their source modules.</p>
   </>;
 }

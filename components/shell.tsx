@@ -29,15 +29,14 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [today, setToday] = useState('');
   const [signOutError, setSignOutError] = useState('');
-  const { store, update, ready, sessionUser, sessionEnded, authError, refreshSession } = useStore();
-  const isStaff = !!sessionUser && store.sessionType === 'staff';
+  const { ready, sessionUser, sessionEnded, authError, refreshSession } = useStore();
+  const isStaff = !!sessionUser;
   const can = (permission: string) => hasUserPermission(sessionUser, permission);
   const signOut = async () => {
     setSignOutError('');
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (!response.ok) throw new Error('The server did not confirm sign-out. Try again.');
-      update((current) => ({ ...current, sessionType: 'guest', activeUserId: null }));
       await refreshSession();
       router.push('/');
     } catch (error) {

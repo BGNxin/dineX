@@ -1,12 +1,12 @@
 # DINEX Backend Audit and Implementation Status
 
-**Audit updated:** 17 November 2026
-**Branch:** `feat/hospital-operations` (uncommitted implementation in progress)
-**Evidence boundary:** source, schema, docs, isolated PostgreSQL integration/HTTP tests, read-only catalog checks and live public-menu API reads. The local `dinex` schema received only the reviewed additive Cashbook DDL in a transaction; no development business records were written.
+**Audit snapshot:** 17 November 2026, before the follow-up database-backed screen integrations and local fixture refresh on the same branch.
+**Branch at snapshot:** `feat/hospital-operations`
+**Notice:** This document preserves the earlier module-by-module audit and is not the current frontend integration status. Its statements that the dashboard, reports, payments or expenses are demo-only are superseded by the current [README](../README.md), [module status](modules/README.md), and [architecture](architecture.md). The database cleanup and demo fixture details are in [local database setup](local-database.md).
 
 ## A. Current architecture
 
-DINEX is a Next.js 16 App Router modular monolith. Route Handlers in `app/api/` use the `pg` pool and services in `lib/server/`; the verified workflows below use PostgreSQL as their source of truth. Legacy dashboard, reports and several secondary screens still use `lib/store.tsx` and browser `localStorage`; those values remain local demos, not backend data.
+At the time of this audit snapshot, DINEX was a Next.js 16 App Router modular monolith. The details below are retained as historical findings; check current docs and source before relying on workflow status.
 
 The configured development database is `dinex`, accessed by runtime role `dinex_app` in `public`. A previous read-only catalog comparison found 37 public tables before the Cashbook addition; this turn verified the three new Cashbook tables and a total of 40 tables. The application role cannot create databases. There is no schema-version/migration ledger; applied state is verified from PostgreSQL catalogs. Hospital/menu/procurement/expense structures and the targeted Cashbook tables are applied locally.
 

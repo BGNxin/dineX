@@ -1,49 +1,35 @@
 # DINEX
 
-DINEX is a catering and hospital-meal operations prototype. It is a **Next.js modular monolith**: the React interface uses Next.js App Router pages, browser requests call Route Handlers under `app/api/`, and server code in `lib/server/` accesses PostgreSQL through `pg`. The current implementation is a mix of PostgreSQL-backed workflows and legacy frontend demos; it is not a fully integrated or production-ready business system.
+DINEX is a local-first prototype for hospital meal operations and individual mess orders. Its active application is a Next.js App Router modular monolith backed by PostgreSQL. Staff screens call same-origin Route Handlers; server-side services validate requests, enforce permissions and persist operational records through the `pg` pool. PostgreSQL is the source of truth for supported workflows. The legacy `index.html` and `app.js` are reference files, not the active app.
 
-The old root `index.html` and `app.js` are retained as legacy reference files. The active application is the Next.js app in `app/`.
+The app is a first-deployment prototype, not a production-ready accounting or catering platform. An implemented API alone does not mean a UI workflow is connected; the status below describes the current screen integration.
 
-## Architecture and data ownership
+## Current implementation
 
-```text
-Browser UI (app/, components/)
-       │ same-origin HTTP requests
-       ▼
-Next.js App Router pages and Route Handlers (app/api/)
-       │ server-side validation, permissions and transactions
-       ▼
-PostgreSQL through the shared pg pool (lib/server/)
-```
-
-PostgreSQL is authoritative for the workflows listed as integrated below. Some older screens still use `lib/store.tsx` and browser `localStorage` for demo state; those records are local to the browser and are not shared or persisted to PostgreSQL. An API existing for a module does not mean its screen is connected to that API.
-
-### Verified module status
-
-| Module | Current state |
+| Module | Current status |
 |---|---|
-| Staff authentication, sessions and user permissions | PostgreSQL-backed and integrated with the sign-in and user-management flows. Protected API operations enforce permissions server-side. |
-| Individual mess orders | Staff-entered and provider-originated orders use the same PostgreSQL-backed order lifecycle. Order, invoice and payment states are separate; online customer accounts and checkout remain with the external provider. |
-| Individual billing and payments | Integrated with PostgreSQL. Invoice issuance is explicit and permission-controlled; payments, allocations, balances, reversals and credit notes are separate records. |
-| Hospital billing | The `/billing` hospital panel reads confirmed hospital orders and issues invoices with staff-entered billed quantities, rates and an explicit tax rate. It records partial receipts and payment reversals. No configured rates or tax rate are silently applied. |
-| Dishes and weekly menus | The dish catalogue, CSV preview/import, weekly draft editing, publishing and public menu read use PostgreSQL APIs and canonical dish IDs. The actual client menu is still pending. |
-| Hospital operations | The `/hospitals` screen uses PostgreSQL for hospital CRUD/status and all five daily meal slots, requested/confirmed/fulfilled quantities, audited corrections, order history and cancellation. The `/billing` panel remains an explicit manual billing workflow. |
-| Canteen daily overview | `/canteen` reads the published daily menu and paginated hospital meal quantities from PostgreSQL; it links to `/hospitals`, `/orders`, `/menu` and `/billing` for the owning workflows. |
-| Suppliers and purchases | `/purchases` is integrated with PostgreSQL supplier, purchase and supplier-payment APIs; balances and corrections come from persisted records. |
-| Expenses and Cashbook | Expenses have PostgreSQL APIs but no connected Expenses screen. `/cashbook` reads the combined persisted expense/payment ledger and supports manual inflows and reasoned reversals. |
-| Dashboard, general reports and inventory | Mostly demo or incomplete. The individual-order report is PostgreSQL-backed; inventory management is not implemented. |
+| Staff sign-in, sessions and user permissions | PostgreSQL-backed and integrated. Server routes enforce per-user grants; the active Super Admin invariant is protected transactionally. |
+| Hospital operations and billing | `/hospitals`, `/canteen` and the hospital panel in `/billing` use PostgreSQL. Hospital orders keep requested, confirmed and fulfilled quantities distinct; invoices require manually entered billed quantities, rates and explicit tax. Partial receipts and reversals are separate records. |
+| Individual mess orders, kitchen queue and billing | `/orders`, `/cloud-kitchen`, `/billing` and `/payments` use the shared persisted order lifecycle. Staff and configured-provider orders retain their source; invoice issuance, payments, allocations and reversals remain separate. |
+| Dishes, weekly menus and public menu | `/dishes`, `/menu` and `/` use PostgreSQL catalogue/menu APIs and canonical dish IDs. CSV dish import includes preview and duplicate handling. The public menu shows only published data. Actual client menu content remains to be supplied. |
+| Udhaar | `/udhaar` reads persisted customer invoices, allocations, credit notes and reversals; balances are derived from those records. |
+| Suppliers and purchases | `/purchases` uses PostgreSQL supplier, purchase and payment APIs. Payables are derived from posted purchases and payment allocations. |
+| Expenses and cashbook | `/cashbook` reads persisted expenses and payments with manual inflows. It supports expense entry and source-specific reversals; these records are not a reconciled accounting ledger. |
+| Dashboard and reports | `/dashboard`, `/reports` and `/payments` use database-backed summaries and individual-order report APIs. Reports are basic summaries rather than a full accounting or reconciliation package. |
+| Business settings | `/settings` reads and saves the business name from PostgreSQL. Logo, contact details, tax profile and integrations are not persisted here. |
+| Catering bookings and inventory | Not implemented as PostgreSQL workflows. Catering entry is disabled instead of storing fake bookings; inventory is not available. |
 
-Permission-checked CSV exports are available for supported operational and financial entities through `/api/export/:module`. See [module status](docs/modules/README.md) and the [backend audit](docs/backend-audit.md) for the route inventory and detailed gaps.
+Operational pages do not use browser `localStorage` as a substitute for database persistence. Screens that have no backend workflow are identified as unavailable rather than silently populated with sample records. The local demo seed is an explicit database script, separate from frontend code.
 
 ## Run locally
 
-Use a local PostgreSQL instance and keep credentials in the ignored `.env.local` file. Do not commit that file or database dumps.
+Use a local PostgreSQL instance. Keep credentials in the ignored `.env.local`; never commit that file or database dumps.
 
 ```bash
 npm install
 ```
 
-Set `PG_ADMIN_URL` in `.env.local` to a local PostgreSQL administrator connection, then provision the application database and role:
+Set `PG_ADMIN_URL` in `.env.local`, then provision and initialize a local database:
 
 ```bash
 npm run db:provision
@@ -52,30 +38,40 @@ npm run db:seed
 npm run dev
 ```
 
-`db:provision` creates the local `dinex` database and least-privileged `dinex_app` role, then writes the application `DATABASE_URL` to `.env.local`. `db:migrate` applies `db/schema.sql`; back up the target and review schema changes before running it against any existing database. The schema runner has no migration-version ledger. `db:seed` creates initial staff accounts only when the user table is empty; change the local bootstrap password after setup.
+`db:provision` creates the local `dinex` database and the `dinex_app` runtime role, then writes the application `DATABASE_URL` to `.env.local`. `db:migrate` runs `db/schema.sql`; it has no migration-version ledger, so review the schema and back up any existing target before applying it. The initial `db:seed` creates bootstrap staff accounts only when the user table is empty; rotate local bootstrap credentials after setup.
 
-Open [http://localhost:3000](http://localhost:3000). Detailed setup, test-database safety and provider configuration are in [docs/local-database.md](docs/local-database.md).
+Open [http://localhost:3000](http://localhost:3000). See [local database setup and test safety](docs/local-database.md) for database identity, tests and operational safeguards.
 
 ### Environment variables
 
-- `DATABASE_URL` — application PostgreSQL connection; generated by `npm run db:provision` for local setup.
-- `PG_ADMIN_URL` — local administrator connection used only by provisioning scripts; keep it in `.env.local` and out of source control.
-- `DINEX_BUSINESS_NAME` — optional business name used when initializing the database profile.
-- `ORDER_PROVIDER_NAME` and `ORDER_PROVIDER_TOKEN` — optional provider-intake credentials. Provider identity is bound to server configuration. Intake accepts DINEX's normalized payload; a provider-specific webhook, settlement or live integration is not configured by this repository alone.
-- `DINEX_SUPERADMIN_TEST_DATABASE_URL` — optional connection to the dedicated `dinex_superadmin_test` database for isolated PostgreSQL tests. Never point it at the development database.
+- `DATABASE_URL` — application PostgreSQL connection, normally generated by local provisioning.
+- `PG_ADMIN_URL` — administrator connection used only by provisioning scripts.
+- `DINEX_BUSINESS_NAME` — optional name used when initializing the business profile.
+- `DINEX_SUPERADMIN_TEST_DATABASE_URL` — dedicated `dinex_superadmin_test` database for isolated integration/E2E tests. Tests create temporary schemas there and refuse to use the development database.
+- `ORDER_PROVIDER_NAME` and `ORDER_PROVIDER_TOKEN` — optional credentials for the normalized provider-intake endpoint. Provider-specific webhooks, settlement and checkout are not configured by the repository alone.
 
-### Local demo data
+Do not put secret values in tracked files or terminal output.
 
-`npm run db:seed:demo` can add clearly labeled demo hospitals, dishes, an unpublished weekly draft and confirmed sample meal orders. It requires `DINEX_ALLOW_DEMO_SEED=true`, rejects production mode and non-local/non-`dinex` targets, and writes atomically. It creates no invoices or payments. Do not enable this seed in a deployed environment.
+### Local demo database records
+
+`npm run db:seed:demo` inserts deterministic, clearly marked example records for supported workflows: hospitals, dishes, a published weekly menu, hospital and individual orders, explicit sample invoices and payments, suppliers, purchases and expenses. It preserves existing staff and business settings, runs transactionally and is idempotent. It requires `DINEX_ALLOW_DEMO_SEED=true`, refuses production mode, and only accepts loopback PostgreSQL `dinex` on port `5433` with an active Super Admin present. Demo tax values are explicit zero inputs and do not define a tax policy.
+
+`npm run db:clean:demo -- <backup-path>` removes eligible legacy `Demo ...` fixtures after verifying a PostgreSQL custom-format backup at that path. It refuses to delete demo financial history and protects non-demo records. Verify the database identity and backup before running either script. Never use these scripts against production or an unknown database.
 
 ## Routes
 
-- `/` — public view of the published weekday menu.
-- `/login`, `/dashboard`, `/users` — staff access and administration.
-- `/orders`, `/cloud-kitchen` — individual-order entry and processing.
-- `/billing` — individual and hospital billing panels.
-- `/dishes`, `/menu` — PostgreSQL-backed dish catalogue and weekly menu editor.
-- `/hospitals`, `/canteen`, `/catering`, `/udhaar`, `/payments`, `/cashbook`, `/reports`, `/settings` — a mixture of connected components and legacy demo workflows; consult the module status above before relying on displayed data.
+- `/` — public read of the currently published weekday menu.
+- `/login`, `/dashboard`, `/users`, `/account/password` — staff access and account management.
+- `/hospitals`, `/canteen`, `/billing` — hospital meal operations, quantities, invoices and receipts.
+- `/orders`, `/cloud-kitchen`, `/payments`, `/udhaar` — individual order, kitchen and receivables workflows.
+- `/dishes`, `/menu` — canonical dish catalogue, CSV import and weekly menu publishing.
+- `/purchases` — suppliers, purchases and supplier balances.
+- `/cashbook` — expenses, inflows and source-linked payment movements.
+- `/reports` — available operational/financial summaries.
+- `/settings` — currently persisted business name only.
+- `/catering` — informational unavailable state; no booking records are accepted.
+
+The current route inventory and gaps are summarized in [module status](docs/modules/README.md). Kitchen-centre assignment and multi-centre routing remain deferred. The online ordering provider remains external; live connectivity and settlement require its contract and credentials.
 
 ## Checks
 
@@ -87,10 +83,8 @@ npm run build
 git diff --check
 ```
 
-The PostgreSQL integration and HTTP workflow tests require the isolated `dinex_superadmin_test` database configured through `DINEX_SUPERADMIN_TEST_DATABASE_URL`. They create temporary schemas there and refuse to use the development database. See [local database and test safety](docs/local-database.md) before running database scripts. `npm run test:orders:api` is a legacy destructive smoke test and must not be run against development or production data.
+Database integration tests require the isolated test database above. They must not be redirected to the development database. `npm run test:orders:api` is a legacy write smoke test and should only run against a disposable test database.
 
-## Scope and deployment status
+## Current limitations
 
-Hospital service agreements, recurring-order generation, kitchen assignment/preparation/dispatch/delivery acceptance, post-fulfillment corrections, inventory, supplier receiving, production provider connectivity, complete general reporting, and PostgreSQL integration for the remaining demo screens are not implemented. Hospital billable quantities, rates and tax require explicit staff input; tax and rate policies still need business/accountant decisions. Kitchen-centre routing remains deferred. The actual weekly menu will be supplied later. The development database has the hospital fulfillment, menu special-marker and Cashbook additions applied through targeted transactions; the general schema runner still applies other changes without a migration ledger, so review/back up the target and inspect the SQL before using it.
-
-DINEX is a local-first prototype with verified PostgreSQL slices, not a production deployment. This repository does not yet provide a verified production deployment or migration-promotion procedure. Review [architecture](docs/architecture.md), the [workflow map](docs/workflow-map.md), and the module documents before extending a workflow; update those documents when persistence or architecture boundaries change.
+The repository has no migration-version ledger. Hospital agreements and rate policies, kitchen assignment/dispatch/delivery acceptance, inventory movements, catering bookings, comprehensive reporting/export filters, provider-specific integration, bank reconciliation and production operations remain incomplete. Billed quantities, rates and tax require explicit staff input; client/accountant policy decisions are still pending. Do not describe DINEX as production-ready based on passing tests or a successful build.

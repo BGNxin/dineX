@@ -1,7 +1,7 @@
 # Staff Authentication and User Management
 
 ## Purpose and current implementation
-DINEX internal staff sign-in and account administration. Online customer accounts, checkout and customer-facing order history remain with the third-party provider. Staff data and password hashes live in PostgreSQL. The individual mess order module also uses PostgreSQL; hospital order/billing screens and other unmigrated business pages remain browser-local demos.
+DINEX internal staff sign-in and account administration. Online customer accounts, checkout and customer-facing order history remain with the third-party provider. Staff data and password hashes live in PostgreSQL. Supported hospital, order, billing, menu, purchasing and finance screens use PostgreSQL-backed APIs; pages without implemented workflows are identified in the [module status](README.md).
 
 ## Screens and journeys
 - `/login`: username and password; successful sign-in creates an 8-hour database-backed session.
@@ -27,7 +27,7 @@ An opaque random token is stored in an HttpOnly, SameSite=Strict cookie; only it
 Role and permission checks are enforced in route handlers. Per-user grants are saved as a PostgreSQL text array. Future business APIs must enforce the relevant grants before those controls are production authorization.
 
 ## Database and mock boundary
-`db/schema.sql` creates `dinex_users` and `dinex_sessions`. `npm run db:provision` creates a local `dinex` database and `dinex_app` login from the administrator URL in ignored `.env.local`; `npm run db:migrate` and `npm run db:seed` initialize schema and local staff accounts. Existing non-authentication demo data is still browser-local and is not shared/persistent.
+`db/schema.sql` creates `dinex_users` and `dinex_sessions`. `npm run db:provision` creates a local `dinex` database and `dinex_app` login from the administrator URL in ignored `.env.local`; `npm run db:migrate` and `npm run db:seed` initialize schema and local staff accounts. Supported business workflows persist to PostgreSQL; local demo records are added only by the explicit guarded database seed script documented in [local database setup](../local-database.md).
 
 ## Unresolved items
 - Confirm whether Staff should eventually have a self-service password-change flow.

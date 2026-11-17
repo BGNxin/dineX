@@ -6,7 +6,7 @@ Provide a PostgreSQL-backed view of recorded business cash inflows and outflows.
 
 ## Screen and workflow
 
-The `/cashbook` screen fetches totals and a paginated transaction list from `GET /api/cashbook`. Staff can search the ledger, filter inflows/outflows, load another page and record a manual inflow such as owner investment or other income. Expenses are recorded through the Expenses workflow and appear here automatically. Customer, hospital and supplier payments appear from their own payment records. The screen allows eligible reversals with a required reason and routes each correction to that source module's reversal endpoint.
+The `/cashbook` screen fetches totals and a paginated transaction list from `GET /api/cashbook`. Staff can search the ledger, filter inflows/outflows, load another page, record a manual inflow, or create a persisted expense through `POST /api/expenses`. Customer, hospital and supplier payments appear from their own payment records. The screen allows eligible reversals with a required reason and routes each correction to that source module's reversal endpoint.
 
 The ledger distinguishes the original transaction from its reversal. Balances are calculated from both posted movements, so a reversal offsets the original without erasing it. The summary includes total inflow, total outflow, cash-only balance and net balance. These are operational totals, not a reconciled accounting balance or opening-balance system.
 
@@ -18,6 +18,8 @@ The ledger distinguishes the original transaction from its reversal. Balances ar
 - `GET /api/export/cashbook`: requires `cashbook.view`; exports the same combined source ledger, including reversals.
 
 Reversals of expenses, supplier payments, hospital receipts and individual receipts are delegated to `/api/expenses/:id/reversal`, `/api/supplier-payments/:id/reversal`, `/api/hospital-payments/:id/reversal` and `/api/payments/:id/reversal`. Those endpoints enforce their own permissions and retain their source history.
+
+Expense entry requires `cashbook.create`; the server stores category, amount, method, date and description with an idempotency key and actor event. Expense reversals require `cashbook.update`. There is no separate expense page; expense records and their corrections are managed from the Cashbook screen.
 
 ## Database entities
 

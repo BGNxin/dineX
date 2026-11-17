@@ -23,7 +23,7 @@ The public endpoint returns only the published schedule for the requested week a
 
 ## Persistence and limitations
 
-The dish and weekly-menu screens now read/write PostgreSQL APIs. CSV upload has a no-write validation/duplicate preview followed by a transactional upsert that keeps an existing dish ID. Weekly entries store dish IDs and publication remains immutable/versioned. The public home menu reads `GET /api/menu/public`; online checkout remains external. Tests cover dish import/deduplication, draft publication and public date reads. A local development-only demo seed supplies clearly named sample dishes, hospitals, weekly draft data and confirmed meal orders; no invoices or payments are seeded.
+The dish and weekly-menu screens now read/write PostgreSQL APIs. CSV upload has a no-write validation/duplicate preview followed by a transactional upsert that keeps an existing dish ID. Weekly entries store dish IDs and publication remains immutable/versioned. The public home menu reads `GET /api/menu/public`; online checkout remains external. Tests cover dish import/deduplication, draft publication and public date reads. The guarded local demo seed supplies clearly named sample dishes, hospitals, a published menu, hospital/individual orders, explicit sample invoices and payment allocations, suppliers, purchases and expenses. Its zero tax inputs are fixture values, not a tax policy.
 
 No provider synchronization or ordering checkout is implemented. Online customer accounts and checkout remain third-party owned. Dish rates are informational; hospital contractual rates and tax policy are separate and unresolved.
 

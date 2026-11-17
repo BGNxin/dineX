@@ -1,3 +1,56 @@
 'use client';
-import {useRef,useState} from 'react';import {Store,Upload,LockKeyhole,PlugZap,ShieldCheck,Database,ReceiptText,RotateCcw} from 'lucide-react';import {useStore} from '@/lib/store';import {PageHeader,Card,Field,Button,Guard,SectionTitle,Badge} from '@/components/ui';
-export default function Settings(){const {store,update,reset}=useStore();const input=useRef<HTMLInputElement>(null);const [saved,S]=useState(false);const canBusiness=store.role==='superadmin'||store.role==='manager'||store.role==='admin';const technical=store.role==='superadmin'||(store.role==='admin'&&store.users.some(u=>u.role==='admin'&&u.permissions.includes('technical.view')));const set=(key:keyof typeof store.profile,value:string)=>{update(s=>({...s,profile:{...s.profile,[key]:value}}));S(false)};const upload=(file?:File)=>{if(!file)return;if(file.size>1024*1024){alert('Choose an image under 1 MB for this demo.');return}if(!file.type.startsWith('image/'))return;const r=new FileReader();r.onload=()=>set('logo',String(r.result));r.readAsDataURL(file)};return <><PageHeader title="Settings" subtitle="Your business identity, billing preferences and protected platform configuration."/><Guard allowed={canBusiness}><div className="settings-layout"><div className="stack"><Card><SectionTitle title="Business profile"/><div className="logo-upload"><div className="logo-preview">{store.profile.logo?<img src={store.profile.logo} alt="Business logo"/>:<Store size={40}/>}</div><div><b>FoodHub Logo</b><p className="muted small">Shown on invoices and receipts. PNG or JPG, up to 1 MB in this demo.</p><input type="file" ref={input} accept="image/*" hidden onChange={e=>upload(e.target.files?.[0])}/><Button variant="secondary" onClick={()=>input.current?.click()}><Upload size={16}/> Upload Logo</Button></div></div><div className="form-grid"><Field label="Business name *"><input value={store.profile.name} onChange={e=>set('name',e.target.value)}/></Field><Field label="Phone number"><input value={store.profile.phone} onChange={e=>set('phone',e.target.value)}/></Field><Field label="Email"><input type="email" value={store.profile.email} onChange={e=>set('email',e.target.value)}/></Field><Field label="GSTIN (if applicable)"><input value={store.profile.gstin} onChange={e=>set('gstin',e.target.value)}/></Field></div><Field label="Billing address"><textarea value={store.profile.address} onChange={e=>set('address',e.target.value)} rows={3}/></Field><Field label="Invoice footer"><textarea value={store.profile.footer} onChange={e=>set('footer',e.target.value)} rows={2}/></Field><Button onClick={()=>S(true)} disabled={!store.profile.name.trim()}>Save Business Profile</Button>{saved&&<Badge tone="success">Saved in this browser</Badge>}</Card>{technical&&<Card><SectionTitle title="Advanced technical settings"/><div className="technical-row"><PlugZap size={20}/><div><b>Razorpay & payment integrations</b><p>Server-side credentials, webhooks and payment verification</p></div><Badge>Not connected</Badge></div><div className="technical-row"><ShieldCheck size={20}/><div><b>Security & access policies</b><p>Authentication, audit logs and role restrictions</p></div><Badge>Backend required</Badge></div><div className="technical-row"><Database size={20}/><div><b>Database & backups</b><p>Data retention, export and recovery configuration</p></div><Badge>Backend required</Badge></div><p className="muted tiny">Never put secret API keys in browser storage or client-side source files.</p></Card>}</div><div className="stack"><Card><SectionTitle title="Invoice branding preview"/><div className="invoice-preview"><div className="invoice-brand">{store.profile.logo?<img src={store.profile.logo} alt="Logo"/>:<Store size={30}/>}<div><b>{store.profile.name||'Business name'}</b><small>{store.profile.phone}</small><small>{store.profile.email}</small></div></div><div className="invoice-divider"/><b>TAX INVOICE / RECEIPT</b><p className="muted small">{store.profile.address||'Your business address will appear here.'}</p>{store.profile.gstin&&<p className="muted small">GSTIN: {store.profile.gstin}</p>}<div className="invoice-divider"/><p className="muted small center">{store.profile.footer}</p></div></Card><Card><SectionTitle title="Demo tools"/><p className="muted small">Restore sample records if you want to start the preview again.</p><Button variant="secondary" onClick={()=>{if(confirm('Reset all local demo data?'))reset()}}><RotateCcw size={16}/> Reset Demo Data</Button></Card>{!technical&&<Card><div className="feature-note"><LockKeyhole size={25}/><div><b>Technical settings hidden</b><p>Payment gateways, integrations, credentials and system administration are reserved for authorized technical roles.</p></div></div></Card>}</div></div></Guard></>}
+
+import { useCallback, useEffect, useState } from 'react';
+import { Database, LockKeyhole, PlugZap, ShieldCheck, Store } from 'lucide-react';
+import { Badge, Button, Card, Field, Guard, PageHeader, SectionTitle } from '@/components/ui';
+import { LoadingState } from '@/components/loading-state';
+import { hasUserPermission } from '@/lib/permissions';
+import { useStore } from '@/lib/store';
+
+type BusinessProfile = { businessName: string; updatedAt: string };
+async function readJson(response: Response) { const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || 'The request could not be completed.'); return body; }
+
+export default function Settings() {
+  const { sessionUser } = useStore();
+  const allowed = hasUserPermission(sessionUser, 'settings.view');
+  const canUpdate = hasUserPermission(sessionUser, 'settings.update');
+  const [profile, setProfile] = useState<BusinessProfile | null>(null);
+  const [businessName, setBusinessName] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const refresh = useCallback(async () => {
+    if (!allowed) { setLoading(false); return; }
+    setLoading(true); setError('');
+    try {
+      const body = await readJson(await fetch('/api/business-profile', { cache: 'no-store' }));
+      setProfile(body.profile); setBusinessName(body.profile.businessName);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load the business profile.'); }
+    finally { setLoading(false); }
+  }, [allowed]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const save = async () => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const body = await readJson(await fetch('/api/business-profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ businessName }) }));
+      setProfile(body.profile); setBusinessName(body.profile.businessName); setNotice('Business name saved to PostgreSQL.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the business profile.'); }
+    finally { setBusy(false); }
+  };
+
+  return <>
+    <PageHeader title="Settings" subtitle="Business identity and platform configuration."/>
+    <Guard allowed={allowed}>
+      {loading ? <LoadingState label="Loading the business profile from PostgreSQL…" variant="cards" count={2}/> : error && !profile ? <Card className="error-note" role="alert"><b>Business settings are unavailable.</b><p>{error}</p><button className="btn secondary" onClick={() => void refresh()}>Retry</button></Card> : profile && <div className="settings-layout">
+        <div className="stack">
+          <Card><SectionTitle title="Business profile"/><p className="muted small">Only the business name is currently part of the PostgreSQL profile schema.</p><div className="logo-upload"><div className="logo-preview"><Store size={40}/></div><div><b>DINEX business identity</b><p className="muted small">Logo, phone, email, address, GSTIN and invoice footer are not persisted or displayed as saved settings.</p></div></div><Field label="Business name *"><input maxLength={120} value={businessName} disabled={!canUpdate||busy} onChange={(event) => { setBusinessName(event.target.value); setNotice(''); }}/></Field>{error && <p className="error-note" role="alert">{error}</p>}{notice && <Badge tone="success">{notice}</Badge>}<Button onClick={() => void save()} disabled={!canUpdate||busy||!businessName.trim()||businessName===profile.businessName}>{busy?'Saving…':'Save business name'}</Button><p className="muted tiny">Last updated: {new Date(profile.updatedAt).toLocaleString('en-IN')}</p></Card>
+          <Card><SectionTitle title="Platform connections"/><div className="technical-row"><PlugZap size={20}/><div><b>Payment provider</b><p>Not configured in this local prototype.</p></div><Badge>Not connected</Badge></div><div className="technical-row"><ShieldCheck size={20}/><div><b>Access policies</b><p>Staff roles and permission grants are enforced by the server.</p></div><Badge tone="success">PostgreSQL-backed</Badge></div><div className="technical-row"><Database size={20}/><div><b>Database backups</b><p>Backups are managed by local development operations, not from this page.</p></div><Badge>Local operation</Badge></div><p className="muted tiny">Secrets are never entered or stored in browser state.</p></Card>
+        </div>
+        <div className="stack"><Card><SectionTitle title="Business profile preview"/><div className="invoice-preview"><div className="invoice-brand"><Store size={30}/><div><b>{businessName||'Business name'}</b><small>DINEX</small></div></div><div className="invoice-divider"/><b>PROFILE PREVIEW</b><p className="muted small">The business name above is the persisted profile field. Invoice line items and tax are taken from each issued invoice.</p></div></Card><Card className="muted small">Additional settings will be enabled when their persistence contract and business rules are defined.</Card></div>
+      </div>}
+    </Guard>
+  </>;
+}
