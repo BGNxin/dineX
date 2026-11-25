@@ -16,9 +16,10 @@ The app is a first-deployment prototype, not a production-ready accounting or ca
 | Udhaar | `/udhaar` reads persisted customer invoices, allocations, credit notes and reversals; balances are derived from those records. |
 | Suppliers and purchases | `/purchases` uses PostgreSQL supplier, purchase and payment APIs. Payables are derived from posted purchases and payment allocations. |
 | Cashbook | `/cashbook` manages PostgreSQL cash/bank accounts and opening balances, source-linked income/outflows (including expenses), account transfers, calculated daily closing, transaction filtering and audited reversals. It is an operational ledger, not a double-entry or reconciled accounting system. Historical transactions without reliable account information remain unassigned. |
-| Dashboard and reports | `/dashboard`, `/reports` and `/payments` use database-backed summaries and individual-order report APIs. Reports are basic summaries rather than a full accounting or reconciliation package. |
-| Business settings | `/settings` reads and saves the business name from PostgreSQL. Logo, contact details, tax profile and integrations are not persisted here. |
-| Catering bookings and inventory | Catering entry is disabled because no booking workflow exists. Inventory is explicitly deferred and has no active UI or PostgreSQL workflow. |
+| Dashboard and reports | `/dashboard`, `/reports` and `/payments` use database-backed summaries and individual-order report APIs. Reports select an operations date; financial totals are current totals, not historical reports or reconciliation. |
+| Business settings | `/settings` reads and saves business identity/contact, tax registration ID and invoice tax note to PostgreSQL. Tax fields are descriptive and never calculate a tax amount. |
+| Catering bookings | `/catering` supports multi-slot bookings, versioned quotes, recorded client decisions, accepted-quote kitchen quantities, owner-controlled invoices with manually confirmed quantities/rates/tax amounts, collections, allocations, advances, credit notes and reversals in PostgreSQL. |
+| Inventory | Explicitly deferred; no active inventory workflow is supported. |
 
 Operational pages do not use browser `localStorage` as a substitute for database persistence. Screens that have no backend workflow are identified as unavailable rather than silently populated with sample records. The local demo seed is an explicit database script, separate from frontend code.
 
@@ -68,9 +69,9 @@ Do not put secret values in tracked files or terminal output.
 - `/dishes`, `/menu` — canonical dish catalogue, CSV import and weekly menu publishing.
 - `/purchases` — suppliers, purchases and supplier balances.
 - `/cashbook` — expenses, inflows and source-linked payment movements.
-- `/reports` — available operational/financial summaries.
-- `/settings` — currently persisted business name only.
-- `/catering` — informational unavailable state; no booking records are accepted.
+- `/reports` — date-scoped daily operations and current financial summaries; not accounting reconciliation.
+- `/settings` — business identity/contact and descriptive invoice tax fields.
+- `/catering` — audited multi-slot event booking, quote, fulfillment and financial workflow. Tax amounts are explicit manual inputs; no rate is assumed or calculated.
 
 The current route inventory and gaps are summarized in [module status](docs/modules/README.md). Hospital kitchen assignment and multi-centre quantity tracking are available; individual mess routing remains centre-neutral. The online ordering provider remains external; live connectivity and settlement require its contract and credentials.
 
@@ -88,4 +89,4 @@ Database integration tests require the isolated test database above. They must n
 
 ## Current limitations
 
-The repository has no migration-version ledger. Hospital agreements and rate policies, inventory movements, catering bookings, comprehensive reporting/export filters, provider-specific integration, bank reconciliation and production operations remain incomplete. Billed quantities, rates and tax require explicit staff input; client/accountant policy decisions are still pending. Inventory is deferred; expenses continue to appear in Cashbook outflow. Do not describe DINEX as production-ready based on passing tests or a successful build.
+The repository has no migration-version ledger. Hospital agreements/rates, inventory movements, comprehensive historical reporting and bank reconciliation, provider-specific integration, catering tax computation/refunds/centre routing and production operations remain incomplete. Billed quantities, rates and tax amounts require explicit staff input; applicable tax policy remains a client/accountant decision. Inventory is deferred; expenses continue to appear in Cashbook outflow. Apply additive catering commercial and profile migrations to an existing local database only after verifying the target and taking a backup. Do not describe DINEX as production-ready based on passing tests or a successful build.

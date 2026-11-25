@@ -2,7 +2,28 @@
 
 This map covers DINEX hospital meal operations, staff-entered individual mess orders and normalized intake from an external ordering provider. Cloud/online customer accounts, carts, checkout and customer-facing history remain with the provider. Both individual order channels feed the same internal order, kitchen, billing and reporting flows. Operational status and payment status remain separate. Decisions such as hospital billable quantity and discrepancy approval must be configured from the institutional agreement.
 
-**Implementation status:** the diagrams describe target flows beyond the implemented parts. `/hospitals` and `/canteen` use PostgreSQL for hospital CRUD/status, all five daily meal slots, requested/confirmed/fulfilled quantities, correction history, fulfillment records and daily overview. `/billing` allows staff to select confirmed or fulfilled orders and manually enter each billed quantity, rate and tax rate; it supports invoice records, partial receipts and reversals. Kitchen centre assignment, preparation workflow, dispatch, delivery acceptance, agreements/rates, recurring hospital orders, post-fulfillment correction and invoice corrections remain unimplemented. Weekly menus support weekday scheduling, publication and public reads; the client’s actual menu is still pending. `/purchases` integrates suppliers, purchases and payable records. `/cashbook` integrates expense entry and reversals, manual inflows and source-linked customer/hospital/supplier payments. Individual orders, billing, payment allocations, Udhaar and basic operational/financial summaries use PostgreSQL-backed screens and APIs. Provider-specific connectivity still requires a selected provider contract and credentials. Catering bookings and inventory are not implemented. See [module status](modules/README.md) and the [backend audit snapshot](backend-audit.md) for the verified boundary and historical findings.
+**Implementation status:** diagrams below distinguish implemented flows from planned ones. `/hospitals` and `/canteen` use PostgreSQL for hospital CRUD/status, all five daily meal slots, requested/confirmed/fulfilled quantities, correction history, fulfillment records and daily overview. `/billing` requires manual billed quantities, rates and explicit tax amounts per invoice; partial receipts and reversals are distinct. `/cloud-kitchen` supports hospital centre assignment, preparation, dispatch and acceptance. Weekly menus, individual orders, Udhaar, supplier/purchase operations, expense posting/reversal and cashbook summaries use PostgreSQL-backed screens and APIs within their module limits. Event `/catering` supports multi-slot booking, quote versions and recorded client decisions, accepted-quote kitchen quantity tracking, owner-controlled invoice issuance with manual billed quantities/rates/tax amounts, partial receipts/advances, allocations, credit notes and reversals. Its report cards show current catering financial totals, not date-historical reconciliation. Inventory is deferred; provider-specific live connectivity, hospital agreements/rates, comprehensive historical reports and bank reconciliation remain incomplete. See [module status](modules/README.md) and the [backend audit snapshot](backend-audit.md) for historical findings.
+
+## Event catering booking
+
+```mermaid
+flowchart LR
+  A[Staff records party, contact, event date, one or more slots and guest count] --> B[Requested booking saved to PostgreSQL]
+  B --> C[Versioned quote: canonical dish or custom line, quantity, entered rate and tax amount]
+  C --> D{Client decision recorded by staff}
+  D -->|Accepted| E[Kitchen plan per quote line]
+  D -->|Rejected or withdrawn| C
+  E --> F[Prepared, dispatched and accepted quantities with audit]
+  F --> G[Owner-authorized invoice action]
+  G --> H[Manually confirm every billed quantity, rate and tax amount]
+  H --> I[Invoice: amount owed]
+  I --> J[Separately posted collection]
+  J --> K[Advance or explicit invoice allocation]
+  K --> L[Outstanding derived from posted records]
+  L --> M[Owner credit note or payment reversal with audit]
+```
+
+Event catering remains independent of hospital meal-slot service orders. The workflow does not calculate or assume a tax rate, cancellation charge, refund, or kitchen centre routing. A tax amount is explicitly entered on each quote/invoice line.
 
 ## Hospital catering: meal request to payment
 

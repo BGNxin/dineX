@@ -49,6 +49,16 @@ export const cashbookEvents = `WITH events AS (
     'DM-PAY-'||lpad(p.payment_number::text,6,'0')||'-REV','Collection reversal: '||r.reason,r.created_at::date,r.created_at,u.display_name,false,p.account_id,a.name,p.payment_number
   FROM dinex_individual_payment_reversals r JOIN dinex_individual_payments p ON p.id=r.payment_id JOIN dinex_users u ON u.id=r.actor_user_id LEFT JOIN dinex_cashbook_accounts a ON a.id=p.account_id
   UNION ALL
+  SELECT 'catering-payment:'||p.id,p.id,'catering-payment','in','Catering collection',p.amount::numeric,p.method,
+    COALESCE(NULLIF(p.reference,''),'CAT-PAY-'||lpad(p.payment_number::text,6,'0')),COALESCE(NULLIF(p.note,''),'Catering booking advance or collection'),
+    p.occurred_on,p.posted_at,u.display_name,(p.status='reversed'),p.account_id,a.name,p.payment_number
+  FROM dinex_catering_payments p LEFT JOIN dinex_users u ON u.id=p.posted_by LEFT JOIN dinex_cashbook_accounts a ON a.id=p.account_id
+  UNION ALL
+  SELECT 'catering-reversal:'||r.id,p.id,'catering-reversal','out','Catering collection reversal',p.amount::numeric,p.method,
+    'CAT-PAY-'||lpad(p.payment_number::text,6,'0')||'-REV','Catering collection reversal: '||r.reason,
+    r.created_at::date,r.created_at,u.display_name,false,p.account_id,a.name,p.payment_number
+  FROM dinex_catering_payment_reversals r JOIN dinex_catering_payments p ON p.id=r.payment_id JOIN dinex_users u ON u.id=r.actor_user_id LEFT JOIN dinex_cashbook_accounts a ON a.id=p.account_id
+  UNION ALL
   SELECT 'transfer-out:'||t.id,t.id,'transfer','out',CASE t.transfer_type WHEN 'deposit' THEN 'Cash deposit' WHEN 'withdrawal' THEN 'Cash withdrawal' ELSE 'Account transfer' END,t.amount,'bank',
     COALESCE(NULLIF(t.reference,''),'TRF-'||lpad(t.transfer_number::text,6,'0')),'To '||destination.name||': '||t.description,t.occurred_on,t.created_at,u.display_name,(t.status='reversed'),t.from_account_id,source.name,t.transfer_number
   FROM dinex_cashbook_transfers t JOIN dinex_cashbook_accounts source ON source.id=t.from_account_id JOIN dinex_cashbook_accounts destination ON destination.id=t.to_account_id LEFT JOIN dinex_users u ON u.id=t.created_by

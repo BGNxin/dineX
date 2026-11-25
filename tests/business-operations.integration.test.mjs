@@ -29,6 +29,21 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
     const seed = await admin.query(`INSERT INTO dinex_users(username,display_name,role,password_hash) VALUES('testowner','Test Owner','superadmin','test-hash') RETURNING id`);
     const actorId = seed.rows[0].id;
 
+    await t.test('catering booking migration is repeatable and bookings preserve status history', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261125_catering_bookings.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const booking=await admin.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,event_date,meal_slot,guest_count,idempotency_key,request_hash,created_by)
+        VALUES('Integration Event','Test Contact','9876543210','2026-12-03','dinner',40,'integration-catering-key','test-hash',$1) RETURNING id`,[actorId]);
+      await admin.query(`INSERT INTO dinex_catering_booking_events(booking_id,actor_user_id,action,reason,changes) VALUES($1,$2,'created','Integration booking recorded.','{"guests":40}')`,[booking.rows[0].id,actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,event_date,meal_slot,guest_count,idempotency_key,request_hash)
+        VALUES('Second Event','Test Contact','9876543210','2026-12-03','dinner',40,'integration-catering-key','test-hash')`),{code:'23505'});
+      await assert.rejects(admin.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,event_date,meal_slot,guest_count,idempotency_key,request_hash)
+        VALUES('Bad Event','Test Contact','9876543210','2026-12-03','brunch',40,'integration-catering-bad','test-hash')`),{code:'23514'});
+      const persisted=await admin.query(`SELECT b.guest_count,e.action,e.actor_user_id FROM dinex_catering_bookings b JOIN dinex_catering_booking_events e ON e.booking_id=b.id WHERE b.id=$1`,[booking.rows[0].id]);
+      assert.deepEqual(persisted.rows[0],{guest_count:40,action:'created',actor_user_id:actorId});
+    });
+
     await t.test('cashbook migration is repeatable and preserves existing schema records', async () => {
       const migrationSql = await readFile(resolve('db/migrations/20261125_cashbook_accounts.sql'), 'utf8');
       await admin.query(migrationSql);
@@ -37,6 +52,44 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
         to_regclass('dinex_cashbook_transfers') IS NOT NULL AS transfers,
         (SELECT count(*)::int FROM dinex_users WHERE id=$1) AS preserved_users`, [actorId]);
       assert.deepEqual(result.rows[0], { accounts: true, transfers: true, preserved_users: 1 });
+    });
+
+    await t.test('catering commercial migration is repeatable and preserves separate quote, fulfillment, invoice and payment records', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261125_catering_commercial_workflow.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const booking = await admin.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,event_date,meal_slot,guest_count,idempotency_key,request_hash,created_by)
+        VALUES('Commercial Test Event','Test Contact','9876543210','2026-12-04','lunch',24,'commercial-booking-key','commercial-hash',$1) RETURNING id`, [actorId]);
+      const bookingId = booking.rows[0].id;
+      await admin.query('INSERT INTO dinex_catering_booking_slots(booking_id,meal_slot) VALUES($1,$2),($1,$3)', [bookingId,'lunch','dinner']);
+      const dish = await admin.query(`INSERT INTO dinex_dishes(name,category,unit_rate) VALUES('Canonical Catering Dish','Lunch',100) RETURNING id`);
+      const quote = await admin.query(`INSERT INTO dinex_catering_quotes(booking_id,revision,status,subtotal,tax_amount,total,idempotency_key,request_hash,created_by)
+        VALUES($1,1,'accepted',20,1,21,'commercial-quote-key','commercial-quote-hash',$2) RETURNING id`, [bookingId,actorId]);
+      const line = await admin.query(`INSERT INTO dinex_catering_quote_lines(quote_id,line_number,dish_id,meal_slot,item_name,quantity,unit_rate,tax_amount,line_total)
+        VALUES($1,1,$2,'lunch','Canonical Catering Dish',2,10,1,21) RETURNING id`, [quote.rows[0].id,dish.rows[0].id]);
+      const fulfilment = await admin.query(`INSERT INTO dinex_catering_fulfillments(booking_id,quote_line_id,planned_quantity,prepared_quantity,dispatched_quantity,accepted_quantity,updated_by)
+        VALUES($1,$2,2,2,1,1,$3) RETURNING id`, [bookingId,line.rows[0].id,actorId]);
+      await assert.rejects(admin.query('UPDATE dinex_catering_fulfillments SET dispatched_quantity=3 WHERE id=$1',[fulfilment.rows[0].id]),{code:'23514'});
+      const account = await admin.query(`INSERT INTO dinex_cashbook_accounts(name,account_type,created_by) VALUES('Catering Test Cash','cash',$1) RETURNING id`, [actorId]);
+      const invoice = await admin.query(`INSERT INTO dinex_catering_invoices(booking_id,quote_id,subtotal,tax_amount,total,idempotency_key,request_hash,issued_by)
+        VALUES($1,$2,10,0.5,10.5,'commercial-invoice-key','commercial-invoice-hash',$3) RETURNING id`, [bookingId,quote.rows[0].id,actorId]);
+      await admin.query(`INSERT INTO dinex_catering_invoice_lines(invoice_id,quote_line_id,meal_slot,item_name,billed_quantity,unit_rate,tax_amount,line_total)
+        VALUES($1,$2,'lunch','Canonical Catering Dish',1,10,0.5,10.5)`, [invoice.rows[0].id,line.rows[0].id]);
+      const payment = await admin.query(`INSERT INTO dinex_catering_payments(booking_id,amount,method,account_id,occurred_on,idempotency_key,request_hash,posted_by)
+        VALUES($1,5,'cash',$2,'2026-12-04','commercial-payment-key','commercial-payment-hash',$3) RETURNING id`, [bookingId,account.rows[0].id,actorId]);
+      const batch = await admin.query(`INSERT INTO dinex_catering_payment_allocation_batches(payment_id,idempotency_key,request_hash,created_by) VALUES($1,'commercial-allocation-key','allocation-hash',$2) RETURNING id`, [payment.rows[0].id,actorId]);
+      await admin.query(`INSERT INTO dinex_catering_payment_allocations(payment_id,invoice_id,batch_id,amount,created_by) VALUES($1,$2,$3,5,$4)`, [payment.rows[0].id,invoice.rows[0].id,batch.rows[0].id,actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_catering_payment_allocations(payment_id,invoice_id,batch_id,amount,created_by) VALUES($1,$2,$3,0.01,$4)`, [payment.rows[0].id,invoice.rows[0].id,batch.rows[0].id,actorId]),/Payment allocations exceed|Invoice allocation exceeds/);
+      await assert.rejects(admin.query('UPDATE dinex_catering_invoice_lines SET unit_rate=1 WHERE invoice_id=$1',[invoice.rows[0].id]),/append-only/);
+      await admin.query(`INSERT INTO dinex_catering_financial_events(booking_id,entity_type,entity_id,actor_user_id,action,reason) VALUES($1,'invoice',$2,$3,'issued','Manual billed quantity and rate confirmed.')`, [bookingId,invoice.rows[0].id,actorId]);
+      const outstanding = await admin.query(`SELECT (i.total-COALESCE(sum(a.amount) FILTER(WHERE p.status='posted'),0))::numeric AS amount FROM dinex_catering_invoices i LEFT JOIN dinex_catering_payment_allocations a ON a.invoice_id=i.id LEFT JOIN dinex_catering_payments p ON p.id=a.payment_id WHERE i.id=$1 GROUP BY i.id`,[invoice.rows[0].id]);
+      assert.equal(Number(outstanding.rows[0].amount),5.5,'payment allocations reduce, but do not replace, invoice balance');
+      await admin.query(`INSERT INTO dinex_catering_credit_notes(invoice_id,amount,reason,idempotency_key,request_hash,created_by) VALUES($1,5,'Agreed invoice correction','commercial-credit-key','credit-hash',$2)`,[invoice.rows[0].id,actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_catering_credit_notes(invoice_id,amount,reason,idempotency_key,request_hash,created_by) VALUES($1,0.51,'Excess correction','commercial-credit-over-key','credit-over-hash',$2)`,[invoice.rows[0].id,actorId]),/Credit note exceeds/);
+      await admin.query(`INSERT INTO dinex_catering_payment_reversals(payment_id,actor_user_id,reason) VALUES($1,$2,'Reverse test collection')`,[payment.rows[0].id,actorId]);
+      await admin.query("UPDATE dinex_catering_payments SET status='reversed' WHERE id=$1",[payment.rows[0].id]);
+      const retained = await admin.query(`SELECT (SELECT count(*)::int FROM dinex_catering_invoices WHERE id=$1) AS invoices,(SELECT count(*)::int FROM dinex_catering_payment_reversals WHERE payment_id=$2) AS reversals,(SELECT count(*)::int FROM dinex_catering_financial_events WHERE booking_id=$3) AS audit_events`,[invoice.rows[0].id,payment.rows[0].id,bookingId]);
+      assert.deepEqual(retained.rows[0],{invoices:1,reversals:1,audit_events:1});
     });
 
     await t.test('hospital kitchen migration is repeatable and stage constraints preserve quantity order', async () => {
