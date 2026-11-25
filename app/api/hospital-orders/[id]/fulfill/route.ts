@@ -29,6 +29,9 @@ export async function POST(request: Request, { params }: Context) {
     const order = await client.query('SELECT id,status FROM dinex_hospital_service_orders WHERE id=$1 FOR UPDATE', [id]);
     if (!order.rows[0]) { await client.query('ROLLBACK'); return jsonError('Hospital meal order not found.', 404); }
     if (order.rows[0].status !== 'confirmed') { await client.query('ROLLBACK'); return jsonError('Only confirmed orders can be marked fulfilled.', 409); }
+    const kitchenAssignments = await client.query(`SELECT 1 FROM dinex_hospital_kitchen_allocations a
+      JOIN dinex_hospital_service_order_lines l ON l.id=a.order_line_id WHERE l.order_id=$1 AND a.active LIMIT 1`, [id]);
+    if (kitchenAssignments.rowCount) { await client.query('ROLLBACK'); return jsonError('Complete kitchen acceptance for assigned lines; fulfilled quantities are derived from accepted quantities.', 409); }
     const saved = await client.query('SELECT id,confirmed_quantity AS "confirmedQuantity" FROM dinex_hospital_service_order_lines WHERE order_id=$1 ORDER BY id FOR UPDATE', [id]);
     if (!saved.rowCount || saved.rowCount !== fulfilled.length || saved.rows.some((line) => !fulfilled.some((entry) => entry.lineId === line.id)) || saved.rows.some((line) => line.confirmedQuantity === null)) {
       await client.query('ROLLBACK');

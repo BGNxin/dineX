@@ -43,6 +43,16 @@ try {
     if (!actor) throw new Error('Create the local Super Admin account before seeding demo operations.');
     const today = (await client.query('SELECT CURRENT_DATE::text AS today')).rows[0].today;
     const monday = addDays(today, -(new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7);
+    async function demoAccount(name, type, bankName, suffix, openingBalance) {
+      const existing = await client.query('SELECT id FROM dinex_cashbook_accounts WHERE name=$1', [name]);
+      if (existing.rows[0]) return existing.rows[0].id;
+      const account = (await client.query(`INSERT INTO dinex_cashbook_accounts(name,account_type,bank_name,account_suffix,opening_balance,opening_direction,opening_date,created_by)
+        VALUES($1,$2,$3,$4,$5,'in',$6,$7) RETURNING id`, [name, type, bankName, suffix, openingBalance, today, actor.id])).rows[0];
+      await client.query(`INSERT INTO dinex_cashbook_account_events(account_id,actor_user_id,action,changes) VALUES($1,$2,'created',$3::jsonb)`, [account.id, actor.id, JSON.stringify({ name, accountType: type, openingBalance, openingDate: today, demo: true })]);
+      return account.id;
+    }
+    const cashAccountId = await demoAccount('Demo Counter Cash', 'cash', null, null, 10000);
+    const bankAccountId = await demoAccount('Demo Operating Bank', 'bank', 'Demo Local Bank', '4321', 50000);
 
     const hospitalInputs = [
       ['Demo Sunrise Multispeciality Hospital', 'DEMO CONTACT', 'Pune'],
@@ -183,9 +193,9 @@ try {
     }
     const hospitalReceiptKey = `demo:hospital-payment:${primaryHospital.id}:${hospitalInvoiceDate}`;
     const hospitalReceiptAmount = roundPaise(Number(hospitalInvoice.total) * 0.35);
-    const hospitalPayment = (await client.query(`INSERT INTO dinex_hospital_payments(hospital_id,amount,method,reference,idempotency_key,request_hash,posted_by)
-      VALUES($1,$2,'upi','DEMO-HOSPITAL-RECEIPT-001',$3,$4,$5) ON CONFLICT(idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key RETURNING id`,
-    [primaryHospital.id, hospitalReceiptAmount, hospitalReceiptKey, hash({ invoice: hospitalInvoice.id, amount: hospitalReceiptAmount, method: 'upi' }), actor.id])).rows[0];
+    const hospitalPayment = (await client.query(`INSERT INTO dinex_hospital_payments(hospital_id,amount,method,account_id,reference,idempotency_key,request_hash,posted_by)
+      VALUES($1,$2,'upi',$3,'DEMO-HOSPITAL-RECEIPT-001',$4,$5,$6) ON CONFLICT(idempotency_key) DO UPDATE SET account_id=EXCLUDED.account_id RETURNING id`,
+    [primaryHospital.id, hospitalReceiptAmount, bankAccountId, hospitalReceiptKey, hash({ invoice: hospitalInvoice.id, amount: hospitalReceiptAmount, method: 'upi' }), actor.id])).rows[0];
     await client.query('INSERT INTO dinex_hospital_payment_allocations(payment_id,invoice_id,amount) VALUES($1,$2,$3) ON CONFLICT(payment_id,invoice_id) DO NOTHING', [hospitalPayment.id, hospitalInvoice.id, hospitalReceiptAmount]);
 
     const customerInputs = [
@@ -247,10 +257,10 @@ try {
       [orderId, subtotal, spec.discount, spec.taxRate, roundPaise(total - subtotal + spec.discount), total, spec.method, actor.id])).rows[0];
       const paymentAmount = roundPaise(Number(invoice.total) * spec.receiptFraction);
       const paymentKey = `demo:individual-payment:${spec.key}`;
-      const payment = (await client.query(`INSERT INTO dinex_individual_payments(amount,method,source,status,customer_id,reference,note,idempotency_key,request_hash,posted_by)
-        SELECT $1,'upi','staff','posted',o.customer_id,$2,$3,$4,$5,$6 FROM dinex_individual_orders o WHERE o.id=$7
-        ON CONFLICT(idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key RETURNING id`,
-      [paymentAmount, `DEMO-RECEIPT-${spec.key.toUpperCase()}`, 'Local demo fixture: customer collection.', paymentKey, hash({ invoiceId: invoice.id, amount: paymentAmount, method: 'upi' }), actor.id, orderId])).rows[0];
+      const payment = (await client.query(`INSERT INTO dinex_individual_payments(amount,method,source,status,customer_id,account_id,reference,note,idempotency_key,request_hash,posted_by)
+        SELECT $1,'upi','staff','posted',o.customer_id,$2,$3,$4,$5,$6,$7 FROM dinex_individual_orders o WHERE o.id=$8
+        ON CONFLICT(idempotency_key) DO UPDATE SET account_id=EXCLUDED.account_id RETURNING id`,
+      [paymentAmount, bankAccountId, `DEMO-RECEIPT-${spec.key.toUpperCase()}`, 'Local demo fixture: customer collection.', paymentKey, hash({ invoiceId: invoice.id, amount: paymentAmount, method: 'upi' }), actor.id, orderId])).rows[0];
       const batchKey = `demo:allocation:${spec.key}`;
       const batch = (await client.query(`INSERT INTO dinex_individual_payment_allocation_batches(payment_id,idempotency_key,request_hash,actor_user_id)
         VALUES($1,$2,$3,$4) ON CONFLICT(idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key RETURNING id`,
@@ -292,10 +302,10 @@ try {
       }
       const paymentAmount = roundPaise(Number(purchase.subtotal) * spec.receiptFraction);
       const paymentKey = `demo:supplier-payment:${spec.key}`;
-      const payment = (await client.query(`INSERT INTO dinex_supplier_payments(supplier_id,amount,method,status,reference,note,idempotency_key,request_hash,posted_by)
-        VALUES($1,$2,'bank','posted',$3,'Local demo fixture: supplier payment.',$4,$5,$6)
-        ON CONFLICT(idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key RETURNING id`,
-      [supplierId, paymentAmount, `DEMO-SUPPLIER-RECEIPT-${spec.key.toUpperCase()}`, paymentKey, hash({ purchaseId: purchase.id, amount: paymentAmount }), actor.id])).rows[0];
+      const payment = (await client.query(`INSERT INTO dinex_supplier_payments(supplier_id,amount,method,status,account_id,reference,note,idempotency_key,request_hash,posted_by)
+        VALUES($1,$2,'bank','posted',$3,$4,'Local demo fixture: supplier payment.',$5,$6,$7)
+        ON CONFLICT(idempotency_key) DO UPDATE SET account_id=EXCLUDED.account_id RETURNING id`,
+      [supplierId, paymentAmount, bankAccountId, `DEMO-SUPPLIER-RECEIPT-${spec.key.toUpperCase()}`, paymentKey, hash({ purchaseId: purchase.id, amount: paymentAmount }), actor.id])).rows[0];
       await client.query('INSERT INTO dinex_supplier_payment_allocations(payment_id,purchase_id,amount) VALUES($1,$2,$3) ON CONFLICT(payment_id,purchase_id) DO NOTHING', [payment.id, purchase.id, paymentAmount]);
     }
 
@@ -308,9 +318,10 @@ try {
       const occurredOn = dateForOffset(today, dayOffset);
       const idempotencyKey = `demo:expense:${category.toLowerCase().replace(/[^a-z]+/g, '-')}:${occurredOn}`;
       const requestHash = hash({ occurredOn, category, amount, method, note });
-      const result = await client.query(`INSERT INTO dinex_expenses(incurred_on,category,amount,method,note,idempotency_key,request_hash,actor_user_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id`,
-      [occurredOn, category, amount, method, note, idempotencyKey, requestHash, actor.id]);
+      const accountId = method === 'cash' ? cashAccountId : bankAccountId;
+      const result = await client.query(`INSERT INTO dinex_expenses(incurred_on,category,amount,method,account_id,note,idempotency_key,request_hash,actor_user_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id`,
+      [occurredOn, category, amount, method, accountId, note, idempotencyKey, requestHash, actor.id]);
       if (result.rows[0]) await client.query("INSERT INTO dinex_expense_events(expense_id,actor_user_id,action,reason) VALUES($1,$2,'posted',$3)", [result.rows[0].id, actor.id, 'Local demo fixture: expense posted.']);
     }
 

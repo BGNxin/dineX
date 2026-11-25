@@ -1,165 +1,104 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Plus, Wallet, RotateCcw, Search } from 'lucide-react';
-import { PageHeader, Card, Stat, Field, Button, Badge, FlowIcon, Empty } from '@/components/ui';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ArrowDownLeft, ArrowUpRight, Landmark, Plus, RotateCcw, Search, Wallet } from 'lucide-react';
+import { PageHeader, Card, Stat, Field, Button, Badge, FlowIcon, Empty, SectionTitle } from '@/components/ui';
 import { LoadingState } from '@/components/loading-state';
 import { money } from '@/lib/data';
 import { useStore } from '@/lib/store';
 import { hasUserPermission } from '@/lib/permissions';
 
-type Entry = { id: string; source: string; sourceId: string; kind: 'in' | 'out'; category: string; amount: number; method: string; reference: string; note: string; date: string; createdAt: string; actorName: string | null; reversed: boolean };
+type Account = { id: string; name: string; accountType: 'cash'|'bank'; bankName: string|null; accountSuffix: string|null; openingBalance: number; openingDirection: 'in'|'out'; openingDate: string; active: boolean; balance?: number };
+type Entry = { id: string; source: string; sourceId: string; accountId: string|null; accountName: string|null; kind: 'in'|'out'; category: string; amount: number; method: string; reference: string; note: string; date: string; createdAt: string; actorName: string|null; reversed: boolean };
 type Summary = { balance: number; inflow: number; outflow: number; cash_balance: number };
-type CashbookResponse = { summary: Summary; entries: Entry[]; hasMore: boolean; nextOffset: number | null };
+type AccountEvent = { action: string; changes: unknown; createdAt: string; actorName: string|null };
+async function readJson(response: Response) { const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || 'Request failed.'); return body; }
+function today() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
 
 export default function Cashbook() {
   const { sessionUser } = useStore();
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [summary, setSummary] = useState<Summary>({ balance: 0, inflow: 0, outflow: 0, cash_balance: 0 });
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [filter, setFilter] = useState('');
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [showForm, setShowForm] = useState(false);
-  const [showExpenseForm, setShowExpenseForm] = useState(false);
-  const [category, setCategory] = useState('Owner investment');
-  const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState('cash');
-  const [date, setDate] = useState(() => new Date().toLocaleDateString('en-CA'));
-  const [note, setNote] = useState('');
-  const [expenseCategory, setExpenseCategory] = useState('Ingredients');
-  const [expenseAmount, setExpenseAmount] = useState('');
-  const [expenseMethod, setExpenseMethod] = useState('cash');
-  const [expenseDate, setExpenseDate] = useState(() => new Date().toLocaleDateString('en-CA'));
-  const [expenseNote, setExpenseNote] = useState('');
-  const [reversing, setReversing] = useState('');
-  const [reason, setReason] = useState('');
+  const canCreate = hasUserPermission(sessionUser,'cashbook.create');
+  const canCorrect = hasUserPermission(sessionUser,'cashbook.update');
+  const [entries,setEntries]=useState<Entry[]>([]); const [accounts,setAccounts]=useState<Account[]>([]);
+  const [summary,setSummary]=useState<Summary>({balance:0,inflow:0,outflow:0,cash_balance:0}); const [unassignedBalance,setUnassignedBalance]=useState(0);
+  const [loading,setLoading]=useState(true); const [saving,setSaving]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
+  const [offset,setOffset]=useState(0); const [hasMore,setHasMore]=useState(false); const [filter,setFilter]=useState(''); const [accountFilter,setAccountFilter]=useState('');
+  const [query,setQuery]=useState(''); const [search,setSearch]=useState(''); const [from,setFrom]=useState(''); const [to,setTo]=useState('');
+  const [showAccountForm,setShowAccountForm]=useState(false); const [showInflowForm,setShowInflowForm]=useState(false); const [showExpenseForm,setShowExpenseForm]=useState(false); const [showTransferForm,setShowTransferForm]=useState(false);
+  const [accountName,setAccountName]=useState(''); const [accountType,setAccountType]=useState<'cash'|'bank'>('cash'); const [bankName,setBankName]=useState(''); const [accountSuffix,setAccountSuffix]=useState(''); const [openingBalance,setOpeningBalance]=useState('0'); const [openingDirection,setOpeningDirection]=useState<'in'|'out'>('in'); const [openingDate,setOpeningDate]=useState(today);
+  const [category,setCategory]=useState('Owner investment'); const [amount,setAmount]=useState(''); const [method,setMethod]=useState('cash'); const [date,setDate]=useState(today); const [note,setNote]=useState(''); const [entryAccountId,setEntryAccountId]=useState('');
+  const [expenseCategory,setExpenseCategory]=useState('Ingredients'); const [expenseAmount,setExpenseAmount]=useState(''); const [expenseMethod,setExpenseMethod]=useState('cash'); const [expenseDate,setExpenseDate]=useState(today); const [expenseNote,setExpenseNote]=useState(''); const [expenseAccountId,setExpenseAccountId]=useState('');
+  const [transferType,setTransferType]=useState<'transfer'|'deposit'|'withdrawal'>('transfer'); const [transferFrom,setTransferFrom]=useState(''); const [transferTo,setTransferTo]=useState(''); const [transferAmount,setTransferAmount]=useState(''); const [transferDate,setTransferDate]=useState(today); const [transferReference,setTransferReference]=useState(''); const [transferDescription,setTransferDescription]=useState(''); const [closingDate,setClosingDate]=useState(today); const [closing,setClosing]=useState<{accounts:Array<{id:string;name:string;priorInflow:number;priorOutflow:number;dayInflow:number;dayOutflow:number;closingBalance:number}>;unassignedLegacyBalance:number}|null>(null);
+  const [reversing,setReversing]=useState(''); const [reason,setReason]=useState(''); const [accountHistory,setAccountHistory]=useState<{name:string;events:AccountEvent[]}|null>(null);
 
-  const load = useCallback(async (nextOffset = 0, append = false) => {
-    setLoading(true); setError('');
+  const load = useCallback(async(nextOffset=0,append=false)=>{
+    setLoading(true);setError('');
     try {
-      const params = new URLSearchParams({ offset: String(nextOffset) });
-      if (filter) params.set('direction', filter);
-      if (query) params.set('q', query);
-      if (from) params.set('from', from);
-      if (to) params.set('to', to);
-      const response = await fetch(`/api/cashbook?${params}`, { cache: 'no-store' });
-      const body = await response.json() as Partial<CashbookResponse> & { error?: string };
-      if (!response.ok) throw new Error(body.error || 'Could not load the cashbook.');
-      if (!body.summary || !Array.isArray(body.entries)) throw new Error('Cashbook response was invalid.');
-      setSummary(body.summary); setEntries(current => append ? [...current, ...body.entries!] : body.entries!);
-      setOffset(body.nextOffset ?? 0); setHasMore(Boolean(body.hasMore));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load the cashbook.'); }
-    finally { setLoading(false); }
-  }, [filter, from, query, to]);
+      const params=new URLSearchParams({offset:String(nextOffset)}); if(filter)params.set('direction',filter);if(accountFilter)params.set('accountId',accountFilter);if(query)params.set('q',query);if(from)params.set('from',from);if(to)params.set('to',to);
+      const [cashbook,accountData]=await Promise.all([
+        readJson(await fetch(`/api/cashbook?${params}`,{cache:'no-store'})),
+        readJson(await fetch('/api/cashbook/accounts',{cache:'no-store'})),
+      ]);
+      setSummary(cashbook.summary);setEntries((current:Entry[])=>append?[...current,...cashbook.entries]:cashbook.entries);setOffset(cashbook.nextOffset??0);setHasMore(Boolean(cashbook.hasMore));
+      setAccounts(accountData.accounts);setUnassignedBalance(accountData.unassignedLegacyBalance);
+      setEntryAccountId((current:string)=>accountData.accounts.some((item:Account)=>item.id===current&&item.active)?current:accountData.accounts.find((item:Account)=>item.active)?.id||'');
+      setExpenseAccountId((current:string)=>accountData.accounts.some((item:Account)=>item.id===current&&item.active)?current:accountData.accounts.find((item:Account)=>item.active)?.id||'');
+      const currentFrom=accountData.accounts.some((item:Account)=>item.id===transferFrom&&item.active)?transferFrom:accountData.accounts.find((item:Account)=>item.active)?.id||'';
+      setTransferFrom(currentFrom);
+      setTransferTo((current:string)=>accountData.accounts.some((item:Account)=>item.id===current&&item.active&&item.id!==currentFrom)?current:accountData.accounts.find((item:Account)=>item.active&&item.id!==currentFrom)?.id||'');
+    } catch(cause){setError(cause instanceof Error?cause.message:'Could not load cashbook data.');}
+    finally{setLoading(false);}
+  },[accountFilter,filter,from,query,to,transferFrom]);
+  useEffect(()=>{void load();},[load]);
 
-  useEffect(() => { void load(); }, [load]);
-
-  async function createEntry(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setSaving(true); setError('');
-    try {
-      const response = await fetch('/api/cashbook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ direction: 'in', category, amount, method, occurredOn: date, note, idempotencyKey: crypto.randomUUID() }) });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(body.error || 'Could not save this entry.');
-      setShowForm(false); setAmount(''); setNote(''); await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save this entry.'); }
-    finally { setSaving(false); }
+  async function submitJson(path:string,payload:Record<string,unknown>){
+    const body=await readJson(await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}));
+    return body;
   }
+  async function createAccount(event:FormEvent<HTMLFormElement>){event.preventDefault();setSaving(true);setError('');setNotice('');try{
+    await submitJson('/api/cashbook/accounts',{name:accountName,accountType,bankName:accountType==='bank'?bankName:undefined,accountSuffix:accountType==='bank'?accountSuffix:undefined,openingBalance,openingDirection,openingDate});
+    setAccountName('');setBankName('');setAccountSuffix('');setOpeningBalance('0');setShowAccountForm(false);setNotice('Account created with an audited opening balance.');await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:'Could not create account.');}finally{setSaving(false);}}
+  async function createEntry(event:FormEvent<HTMLFormElement>){event.preventDefault();setSaving(true);setError('');try{
+    await submitJson('/api/cashbook',{direction:'in',accountId:entryAccountId,category,amount,method,occurredOn:date,note,idempotencyKey:crypto.randomUUID()});
+    setShowInflowForm(false);setAmount('');setNote('');await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:'Could not record inflow.');}finally{setSaving(false);}}
+  async function createExpense(event:FormEvent<HTMLFormElement>){event.preventDefault();setSaving(true);setError('');try{
+    await submitJson('/api/expenses',{accountId:expenseAccountId,incurredOn:expenseDate,category:expenseCategory,amount:expenseAmount,method:expenseMethod,note:expenseNote,idempotencyKey:crypto.randomUUID()});
+    setShowExpenseForm(false);setExpenseAmount('');setExpenseNote('');await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:'Could not record expense.');}finally{setSaving(false);}}
+  async function createTransfer(event:FormEvent<HTMLFormElement>){event.preventDefault();setSaving(true);setError('');try{
+    await submitJson('/api/cashbook/transfers',{fromAccountId:transferFrom,toAccountId:transferTo,transferType,amount:transferAmount,occurredOn:transferDate,reference:transferReference,description:transferDescription,idempotencyKey:crypto.randomUUID()});
+    setShowTransferForm(false);setTransferAmount('');setTransferReference('');setTransferDescription('');setNotice('Transfer recorded between accounts.');await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:'Could not record transfer.');}finally{setSaving(false);}}
+  async function loadClosing(){setError('');try{const result=await readJson(await fetch(`/api/cashbook/closing?date=${closingDate}`,{cache:'no-store'}));setClosing(result);}catch(cause){setError(cause instanceof Error?cause.message:'Could not calculate daily close.');}}
+  async function reverseEntry(entry:Entry){setSaving(true);setError('');try{
+    const endpoint=entry.source==='manual'?`/api/cashbook/${entry.sourceId}/reversal`:entry.source==='expense'?`/api/expenses/${entry.sourceId}/reversal`:entry.source==='supplier-payment'?`/api/supplier-payments/${entry.sourceId}/reversal`:entry.source==='hospital-payment'?`/api/hospital-payments/${entry.sourceId}/reversal`:entry.source==='individual-payment'?`/api/payments/${entry.sourceId}/reversal`:entry.source==='transfer'?`/api/cashbook/transfers/${entry.sourceId}/reversal`:null;
+    if(!endpoint)throw new Error('This source must be corrected in its own module.');
+    await readJson(await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason})}));setReversing('');setReason('');await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:'Could not reverse transaction.');}finally{setSaving(false);}}
+  async function toggleAccount(account:Account){try{await readJson(await fetch(`/api/cashbook/accounts/${account.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!account.active})}));await load();}catch(cause){setError(cause instanceof Error?cause.message:'Could not update account.');}}
+  async function showAccountAudit(account:Account){try{const result=await readJson(await fetch(`/api/cashbook/accounts/${account.id}`,{cache:'no-store'}));setAccountHistory({name:account.name,events:result.history});}catch(cause){setError(cause instanceof Error?cause.message:'Could not load account audit history.');}}
 
-  async function createExpense(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setSaving(true); setError('');
-    try {
-      const response = await fetch('/api/expenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ incurredOn: expenseDate, category: expenseCategory, amount: expenseAmount, method: expenseMethod, note: expenseNote, idempotencyKey: crypto.randomUUID() }) });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(body.error || 'Could not record this expense.');
-      setShowExpenseForm(false); setExpenseAmount(''); setExpenseNote(''); await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not record this expense.'); }
-    finally { setSaving(false); }
-  }
-
-  async function reverse(entry: Entry) {
-    if (!reason.trim()) return;
-    setSaving(true); setError('');
-    try {
-      const endpoint = entry.source === 'manual' ? `/api/cashbook/${entry.sourceId}/reversal` : entry.source === 'expense' ? `/api/expenses/${entry.sourceId}/reversal` : entry.source === 'supplier-payment' ? `/api/supplier-payments/${entry.sourceId}/reversal` : entry.source === 'hospital-payment' ? `/api/hospital-payments/${entry.sourceId}/reversal` : entry.source === 'individual-payment' ? `/api/payments/${entry.sourceId}/reversal` : null;
-      if (!endpoint) throw new Error('This source must be corrected in its own module.');
-      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(body.error || 'Could not reverse this transaction.');
-      setReversing(''); setReason(''); await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not reverse this transaction.'); }
-    finally { setSaving(false); }
-  }
-
+  const activeAccounts=accounts.filter(account=>account.active);
+  const getAccountOptions=(allowed:Account[])=>allowed.map(account=><option key={account.id} value={account.id}>{account.name} · {account.accountType}</option>);
   return <>
-    <PageHeader title="Cashbook" subtitle="Review persisted inflows, expenses and posted payments." actions={hasUserPermission(sessionUser, 'cashbook.create') ? <div className="button-row"><Button onClick={() => { setShowForm(value => !value); setShowExpenseForm(false); }}><Plus size={17} /> Record inflow</Button><Button variant="secondary" onClick={() => { setShowExpenseForm(value => !value); setShowForm(false); }}><ArrowUpRight size={17} /> Record expense</Button></div> : undefined} />
-    <div className="stats-grid">
-      <Stat label="Total inflow" value={money(summary.inflow)} icon={ArrowDownLeft} />
-      <Stat label="Total outflow" value={money(summary.outflow)} icon={ArrowUpRight} tone="amber" />
-      <Stat label="Cash balance" value={money(summary.cash_balance)} icon={Wallet} tone="blue" />
-      <Stat label="Net balance" value={money(summary.balance)} icon={Wallet} tone="purple" />
-    </div>
+    <PageHeader title="Cashbook" subtitle="Manage cash and bank accounts, record movements and review persisted transactions." actions={canCreate?<div className="button-row"><Button onClick={()=>{setShowAccountForm(value=>!value);setShowInflowForm(false);setShowExpenseForm(false);setShowTransferForm(false);}}><Plus size={17}/> Add account</Button><Button variant="secondary" onClick={()=>{setShowInflowForm(value=>!value);setShowAccountForm(false);setShowExpenseForm(false);setShowTransferForm(false);}}>Record income</Button><Button variant="secondary" onClick={()=>{setShowExpenseForm(value=>!value);setShowAccountForm(false);setShowInflowForm(false);setShowTransferForm(false);}}>Record expense</Button><Button variant="secondary" onClick={()=>{setShowTransferForm(value=>!value);setShowAccountForm(false);setShowInflowForm(false);setShowExpenseForm(false);}}>Transfer</Button></div>:undefined}/>
+    {error&&<Card role="alert"><p className="error-note">{error}</p><Button variant="secondary" onClick={()=>void load()}>Retry</Button></Card>}{notice&&<p className="notice" role="status">{notice}</p>}
+    <div className="stats-grid"><Stat label="Total inflow" value={money(summary.inflow)} icon={ArrowDownLeft}/><Stat label="Total outflow" value={money(summary.outflow)} icon={ArrowUpRight} tone="amber"/><Stat label="Cash balance" value={money(summary.cash_balance)} icon={Wallet} tone="blue"/><Stat label="Net movements" value={money(summary.balance)} icon={Landmark} tone="purple"/></div>
+    {unassignedBalance!==0&&<p className="warning-note">Legacy transactions with no reliable account attribution: {money(unassignedBalance)}. They are kept separate and were not assigned to a guessed account.</p>}
+    {showAccountForm&&<Card className="editor"><form onSubmit={createAccount}><h2>Create cash or bank account</h2><p className="muted small">Opening balances are stored with the account and cannot be silently edited later. Deactivate accounts instead of deleting history.</p><div className="form-grid"><Field label="Account name"><input required minLength={2} maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)}/></Field><Field label="Type"><select value={accountType} onChange={event=>setAccountType(event.target.value as 'cash'|'bank')}><option value="cash">Cash</option><option value="bank">Bank</option></select></Field>{accountType==='bank'&&<><Field label="Bank name"><input required value={bankName} onChange={event=>setBankName(event.target.value)}/></Field><Field label="Account suffix (optional)"><input inputMode="numeric" pattern="[0-9]{2,8}" maxLength={8} value={accountSuffix} onChange={event=>setAccountSuffix(event.target.value)}/></Field></>}<Field label="Opening balance (₹)"><input type="number" min="0" step="0.01" required value={openingBalance} onChange={event=>setOpeningBalance(event.target.value)}/></Field><Field label="Opening balance direction"><select value={openingDirection} onChange={event=>setOpeningDirection(event.target.value as 'in'|'out')}><option value="in">Funds in</option><option value="out">Funds out / overdraft</option></select></Field><Field label="Opening date"><input type="date" required value={openingDate} onChange={event=>setOpeningDate(event.target.value)}/></Field></div><div className="button-row"><Button type="button" variant="secondary" onClick={()=>setShowAccountForm(false)}>Cancel</Button><Button disabled={saving}>{saving?'Saving…':'Create account'}</Button></div></form></Card>}
+    {showInflowForm&&<Card className="editor"><form onSubmit={createEntry}><h2>Record income</h2><div className="form-grid"><Field label="Account"><select required value={entryAccountId} onChange={event=>setEntryAccountId(event.target.value)}><option value="">Choose account</option>{getAccountOptions(activeAccounts)}</select></Field><Field label="Category"><select value={category} onChange={event=>setCategory(event.target.value)}><option>Owner investment</option><option>Other income</option><option>Cash adjustment</option></select></Field><Field label="Amount (₹)"><input required type="number" min="0.01" step="0.01" value={amount} onChange={event=>setAmount(event.target.value)}/></Field><Field label="Method"><select value={method} onChange={event=>setMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select></Field><Field label="Date"><input required type="date" value={date} onChange={event=>setDate(event.target.value)}/></Field><Field label="Description"><input required minLength={3} maxLength={500} value={note} onChange={event=>setNote(event.target.value)}/></Field></div><div className="button-row"><Button type="button" variant="secondary" onClick={()=>setShowInflowForm(false)}>Cancel</Button><Button disabled={saving||!entryAccountId||!amount}>{saving?'Saving…':'Record income'}</Button></div></form></Card>}
+    {showExpenseForm&&<Card className="editor"><form onSubmit={createExpense}><h2>Record an expense</h2><div className="form-grid"><Field label="Account paid from"><select required value={expenseAccountId} onChange={event=>setExpenseAccountId(event.target.value)}><option value="">Choose account</option>{getAccountOptions(activeAccounts)}</select></Field><Field label="Category"><input required minLength={2} maxLength={80} value={expenseCategory} onChange={event=>setExpenseCategory(event.target.value)}/></Field><Field label="Amount (₹)"><input required type="number" min="0.01" step="0.01" value={expenseAmount} onChange={event=>setExpenseAmount(event.target.value)}/></Field><Field label="Method"><select value={expenseMethod} onChange={event=>setExpenseMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select></Field><Field label="Date"><input required type="date" value={expenseDate} onChange={event=>setExpenseDate(event.target.value)}/></Field><Field label="Description"><input required minLength={3} maxLength={500} value={expenseNote} onChange={event=>setExpenseNote(event.target.value)}/></Field></div><div className="button-row"><Button type="button" variant="secondary" onClick={()=>setShowExpenseForm(false)}>Cancel</Button><Button disabled={saving||!expenseAccountId||!expenseAmount}>{saving?'Saving…':'Save expense'}</Button></div></form></Card>}
+    {showTransferForm&&<Card className="editor"><form onSubmit={createTransfer}><h2>Move funds between accounts</h2><p className="muted small">Deposits move cash to a bank account; withdrawals move bank funds to cash. Transfers are neutral business movements and are recorded as paired account entries.</p><div className="form-grid"><Field label="Movement"><select value={transferType} onChange={event=>{const value=event.target.value as typeof transferType;setTransferType(value);const cash=activeAccounts.find(item=>item.accountType==='cash');const bank=activeAccounts.find(item=>item.accountType==='bank');if(value==='deposit'){setTransferFrom(cash?.id||'');setTransferTo(bank?.id||'');}else if(value==='withdrawal'){setTransferFrom(bank?.id||'');setTransferTo(cash?.id||'');}}}><option value="transfer">Transfer</option><option value="deposit">Cash deposit to bank</option><option value="withdrawal">Bank withdrawal to cash</option></select></Field><Field label="From account"><select required value={transferFrom} onChange={event=>setTransferFrom(event.target.value)}><option value="">Choose account</option>{getAccountOptions(activeAccounts.filter(item=>transferType==='deposit'?item.accountType==='cash':transferType==='withdrawal'?item.accountType==='bank':true))}</select></Field><Field label="To account"><select required value={transferTo} onChange={event=>setTransferTo(event.target.value)}><option value="">Choose account</option>{getAccountOptions(activeAccounts.filter(item=>item.id!==transferFrom&&(transferType==='deposit'?item.accountType==='bank':transferType==='withdrawal'?item.accountType==='cash':true)))}</select></Field><Field label="Amount (₹)"><input required type="number" min="0.01" step="0.01" value={transferAmount} onChange={event=>setTransferAmount(event.target.value)}/></Field><Field label="Date"><input required type="date" value={transferDate} onChange={event=>setTransferDate(event.target.value)}/></Field><Field label="Reference (optional)"><input maxLength={160} value={transferReference} onChange={event=>setTransferReference(event.target.value)}/></Field><Field label="Description"><input required minLength={3} maxLength={500} value={transferDescription} onChange={event=>setTransferDescription(event.target.value)}/></Field></div><div className="button-row"><Button type="button" variant="secondary" onClick={()=>setShowTransferForm(false)}>Cancel</Button><Button disabled={saving||!transferFrom||!transferTo||transferFrom===transferTo||!transferAmount}>{saving?'Saving…':'Record transfer'}</Button></div></form></Card>}
 
-    {showForm && <Card className="editor"><form onSubmit={createEntry}>
-      <h2>Record a manual inflow</h2><p className="muted small">Expenses and customer or supplier payments are recorded in their own workflows and appear here automatically.</p>
-      <div className="form-grid">
-        <Field label="Category"><select value={category} onChange={event => setCategory(event.target.value)}><option>Owner investment</option><option>Other income</option><option>Cash adjustment</option></select></Field>
-        <Field label="Amount (₹)"><input required type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} /></Field>
-        <Field label="Method"><select value={method} onChange={event => setMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="other">Other</option></select></Field>
-        <Field label="Date"><input required type="date" value={date} onChange={event => setDate(event.target.value)} /></Field>
-        <Field label="Description"><input required minLength={3} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></Field>
-      </div>
-      <div className="button-row"><Button type="button" variant="secondary" onClick={() => setShowForm(false)}>Cancel</Button><Button disabled={saving || !amount || Number(amount) <= 0}>{saving ? 'Saving…' : 'Record inflow'}</Button></div>
-    </form></Card>}
+    <Card><SectionTitle title="Accounts" action={canCreate&&<Button type="button" onClick={()=>setShowAccountForm(true)}><Plus size={16}/> Add account</Button>}/>{loading&&<LoadingState label="Loading account balances…" variant="rows" count={2}/>}<div className="stats-grid">{accounts.map(account=><div className="card" key={account.id}><div className="toolbar"><div><b>{account.name}</b><small className="table-sub">{account.accountType==='cash'?'Cash':'Bank'}{account.bankName?` · ${account.bankName}`:''}{account.accountSuffix?` · •••• ${account.accountSuffix}`:''}</small></div><Badge tone={account.active?'success':'neutral'}>{account.active?'Active':'Inactive'}</Badge></div><h3>{money(account.balance??0)}</h3><small className="muted">Opening {money(account.openingBalance)} on {account.openingDate}</small><div className="button-row"><Button type="button" variant="ghost" onClick={()=>void showAccountAudit(account)}>Audit history</Button>{canCorrect&&<Button type="button" variant="secondary" onClick={()=>void toggleAccount(account)}>{account.active?'Deactivate':'Reactivate'}</Button>}</div></div>)}</div>{!loading&&!accounts.length&&<Empty title="No accounts set up" description="Create a cash or bank account to record balances and financial movements."/>}{accountHistory&&<div className="editor"><h3>{accountHistory.name} · audit history</h3>{accountHistory.events.map((event,index)=><p key={`${event.action}-${index}`}><Badge>{event.action}</Badge> {event.actorName||'Former staff'} · {new Date(event.createdAt).toLocaleString()}</p>)}<Button type="button" variant="secondary" onClick={()=>setAccountHistory(null)}>Close</Button></div>}</Card>
 
-    {showExpenseForm && <Card className="editor"><form onSubmit={createExpense}>
-      <h2>Record an expense</h2><p className="muted small">This creates a PostgreSQL expense entry. The cashbook balance updates from the posted expense and any later reversal.</p>
-      <div className="form-grid">
-        <Field label="Category"><input required minLength={2} maxLength={80} value={expenseCategory} onChange={event => setExpenseCategory(event.target.value)} /></Field>
-        <Field label="Amount (₹)"><input required type="number" min="0.01" step="0.01" value={expenseAmount} onChange={event => setExpenseAmount(event.target.value)} /></Field>
-        <Field label="Method"><select value={expenseMethod} onChange={event => setExpenseMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="other">Other</option></select></Field>
-        <Field label="Date"><input required type="date" value={expenseDate} onChange={event => setExpenseDate(event.target.value)} /></Field>
-        <Field label="Description"><input required minLength={3} maxLength={500} value={expenseNote} onChange={event => setExpenseNote(event.target.value)} /></Field>
-      </div>
-      <div className="button-row"><Button type="button" variant="secondary" onClick={() => setShowExpenseForm(false)}>Cancel</Button><Button disabled={saving || !expenseAmount || Number(expenseAmount) <= 0}>{saving ? 'Saving…' : 'Save expense'}</Button></div>
-    </form></Card>}
+    <Card><SectionTitle title="Daily closing balances"/><div className="toolbar"><Field label="Date"><input type="date" value={closingDate} onChange={event=>setClosingDate(event.target.value)}/></Field><Button type="button" variant="secondary" onClick={()=>void loadClosing()}>Calculate close</Button></div>{closing&&<><p className="muted small">Calculated from persisted movements; this is not a bank reconciliation or locked close.</p><div className="table-scroll"><table><thead><tr><th>Account</th><th>Prior balance</th><th>Inflow today</th><th>Outflow today</th><th>Closing balance</th></tr></thead><tbody>{closing.accounts.map(account=><tr key={account.id}><td>{account.name}</td><td>{money(account.priorInflow-account.priorOutflow)}</td><td>{money(account.dayInflow)}</td><td>{money(account.dayOutflow)}</td><td><b>{money(account.closingBalance)}</b></td></tr>)}</tbody></table></div>{closing.unassignedLegacyBalance!==0&&<p className="warning-note">Legacy, unassigned balance through date: {money(closing.unassignedLegacyBalance)}</p>}</>}</Card>
 
-    <Card>
-      <div className="toolbar"><h2>Transaction ledger</h2><div className="tabs" role="group" aria-label="Filter transactions">
-        {[['','All'],['in','Inflow'],['out','Outflow']].map(([value,label]) => <button type="button" className={filter === value ? 'active' : ''} onClick={() => setFilter(value)} key={value}>{label}</button>)}
-      </div></div>
-      <form className="toolbar" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); }}>
-        <label className="search-input"><Search size={16} /><input aria-label="Search transactions" placeholder="Search category, reference or description" value={search} onChange={event => setSearch(event.target.value)} /></label>
-        <Field label="From"><input type="date" value={from} onChange={event => setFrom(event.target.value)} /></Field>
-        <Field label="To"><input type="date" value={to} onChange={event => setTo(event.target.value)} /></Field>
-        <Button variant="secondary">Apply filters</Button>
-      </form>
-      {error && <p className="error-note" role="alert">{error}</p>}
-      {loading && <LoadingState label="Loading cashbook transactions…" variant="rows" count={5} />}
-      {!loading && !error && <>
-        <div className="transaction-list">
-          {entries.map(entry => <div className="transaction-row" key={entry.id}>
-            <FlowIcon kind={entry.kind} />
-            <div><b>{entry.category}</b><small>{entry.reference} · {entry.note} · {new Date(`${entry.date}T00:00:00`).toLocaleDateString('en-IN')} · {entry.actorName || 'Staff'}</small></div>
-            <Badge tone={entry.reversed ? 'warning' : 'neutral'}>{entry.reversed ? 'Reversed' : entry.method.toUpperCase()}</Badge>
-            <strong className={entry.kind === 'in' ? 'positive' : 'negative'}>{entry.kind === 'in' ? '+' : '−'}{money(entry.amount)}</strong>
-            {!entry.reversed && !entry.source.endsWith('reversal') && ['manual','expense','supplier-payment','hospital-payment','individual-payment'].includes(entry.source) && sessionUser && (sessionUser.role === 'superadmin' || (['manual','expense'].includes(entry.source) ? sessionUser.permissions.includes('cashbook.update') : sessionUser.permissions.includes('payments.reverse'))) && <Button type="button" variant="ghost" aria-label={`Correct ${entry.reference}`} disabled={saving} onClick={() => { setReversing(entry.id); setReason(''); }}><RotateCcw size={15} /></Button>}
-          </div>)}
-        </div>
-        {!entries.length && <Empty title="No cashbook transactions" description="Recorded collections, expenses, supplier payments and manual inflows will appear here." />}
-        {reversing && <form className="editor" onSubmit={event => { event.preventDefault(); const entry = entries.find(item => item.id === reversing); if (entry) void reverse(entry); }}>
-          <h2>Reverse transaction</h2><Field label="Reason for correction"><input required minLength={5} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></Field>
-          <div className="button-row"><Button type="button" variant="secondary" onClick={() => setReversing('')}>Cancel</Button><Button variant="danger" disabled={saving || reason.trim().length < 5}>{saving ? 'Reversing…' : 'Confirm reversal'}</Button></div>
-        </form>}
-        {hasMore && <div className="button-row"><Button variant="secondary" disabled={loading} onClick={() => void load(offset, true)}>Load more</Button></div>}
-      </>}
-    </Card>
-    <p className="demo-note">Cashbook is a ledger view of persisted transactions. Reversals preserve the source record and its audit history; invoice and supplier allocations are managed in their source modules.</p>
+    <Card><SectionTitle title="Transaction ledger"/><div className="toolbar"><div className="tabs" role="group" aria-label="Filter transactions">{[['','All'],['in','Inflow'],['out','Outflow']].map(([value,label])=><button type="button" className={filter===value?'active':''} onClick={()=>setFilter(value)} key={value}>{label}</button>)}</div><Field label="Account"><select value={accountFilter} onChange={event=>setAccountFilter(event.target.value)}><option value="">All accounts and legacy</option>{accounts.map(account=><option key={account.id} value={account.id}>{account.name}</option>)}</select></Field></div><form className="toolbar" onSubmit={event=>{event.preventDefault();setQuery(search.trim());}}><label className="search-input"><Search size={16}/><input aria-label="Search transactions" placeholder="Search category, reference or description" value={search} onChange={event=>setSearch(event.target.value)}/></label><Field label="From"><input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></Field><Field label="To"><input type="date" value={to} onChange={event=>setTo(event.target.value)}/></Field><Button variant="secondary">Apply filters</Button></form>
+      {loading&&<LoadingState label="Loading cashbook transactions…" variant="rows" count={5}/>} {!loading&&!error&&<><div className="transaction-list">{entries.map(entry=><div className="transaction-row" key={entry.id}><FlowIcon kind={entry.kind}/><div><b>{entry.category}</b><small>{entry.accountName||'Unassigned legacy'} · {entry.reference} · {entry.note} · {new Date(`${entry.date}T00:00:00`).toLocaleDateString('en-IN')} · {entry.actorName||'Staff'}</small></div><Badge tone={entry.reversed?'warning':'neutral'}>{entry.reversed?'Reversed':entry.method.toUpperCase()}</Badge><strong className={entry.kind==='in'?'positive':'negative'}>{entry.kind==='in'?'+':'−'}{money(entry.amount)}</strong>{!entry.reversed&&!entry.source.endsWith('reversal')&&['manual','expense','supplier-payment','hospital-payment','individual-payment','transfer'].includes(entry.source)&&canCorrect&&<Button type="button" variant="ghost" aria-label={`Correct ${entry.reference}`} disabled={saving} onClick={()=>{setReversing(entry.id);setReason('');}}><RotateCcw size={15}/></Button>}</div>)}</div>{!entries.length&&<Empty title="No cashbook transactions" description="Collections, expenses, supplier payments, account transfers and manual income appear here."/>}{reversing&&<form className="editor" onSubmit={event=>{event.preventDefault();const entry=entries.find(item=>item.id===reversing);if(entry)void reverseEntry(entry);}}><h2>Reverse transaction</h2><Field label="Reason for correction"><input required minLength={5} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)}/></Field><div className="button-row"><Button type="button" variant="secondary" onClick={()=>setReversing('')}>Cancel</Button><Button variant="danger" disabled={saving||reason.trim().length<5}>{saving?'Reversing…':'Confirm reversal'}</Button></div></form>}{hasMore&&<div className="button-row"><Button variant="secondary" disabled={loading} onClick={()=>void load(offset,true)}>Load more</Button></div>}</>}</Card>
+
+    <p className="demo-note">Balances are derived from persisted opening balances and posted source transactions. Legacy transactions without account attribution remain separate until corrected at source.</p>
   </>;
 }

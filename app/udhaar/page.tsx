@@ -41,6 +41,7 @@ type Transaction = {
   actorName: string;
   reversed: boolean;
 };
+type CashbookAccount = { id: string; name: string; accountType: 'cash'|'bank'; active: boolean };
 
 type UdhaarData = {
   summary: { outstanding: number; outstandingInvoices: number; customersWithDues: number; collectionsRecorded: number };
@@ -77,6 +78,8 @@ export default function Udhaar() {
   const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
+  const [cashbookAccounts, setCashbookAccounts] = useState<CashbookAccount[]>([]);
+  const [paymentAccountId, setPaymentAccountId] = useState('');
   const [reference, setReference] = useState('');
   const [description, setDescription] = useState('');
   const [creditInvoice, setCreditInvoice] = useState<Invoice | null>(null);
@@ -118,6 +121,20 @@ export default function Udhaar() {
   const canReverse = hasUserPermission(sessionUser, 'payments.reverse');
   const canCorrectInvoice = hasUserPermission(sessionUser, 'billing.credit_note');
 
+  useEffect(() => {
+    if (!canRecord) return;
+    const controller = new AbortController();
+    void fetch('/api/cashbook/accounts', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => { if (!response.ok) throw new Error(await responseError(response)); return response.json(); })
+      .then((result: { accounts: CashbookAccount[] }) => {
+        const activeAccounts = result.accounts.filter((account) => account.active);
+        setCashbookAccounts(activeAccounts);
+        setPaymentAccountId((current) => activeAccounts.some((account) => account.id === current) ? current : activeAccounts[0]?.id || '');
+      })
+      .catch((cause) => { if (!controller.signal.aborted) setActionError(cause instanceof Error ? cause.message : 'Could not load cashbook accounts.'); });
+    return () => controller.abort();
+  }, [canRecord]);
+
   function refresh() {
     setOffset(0);
     setData(null);
@@ -138,6 +155,7 @@ export default function Udhaar() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerId: activeInvoice.customerId,
+          accountId: paymentAccountId,
           amount,
           method,
           reference: reference.trim() || undefined,
@@ -225,11 +243,12 @@ export default function Udhaar() {
             <div className="form-grid">
               <Field label="Amount received (₹)"><input type="number" min="0.01" max={invoice.balance} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required/></Field>
               <Field label="Received via"><select value={method} onChange={(event) => setMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank Transfer</option><option value="other">Other</option></select></Field>
+              <Field label="Cash/bank account"><select value={paymentAccountId} onChange={(event) => setPaymentAccountId(event.target.value)} required><option value="">Choose account</option>{cashbookAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></Field>
               <Field label="Reference (optional)"><input maxLength={160} value={reference} onChange={(event) => setReference(event.target.value)} placeholder="Receipt or transfer reference"/></Field>
               <Field label="Description"><input maxLength={500} minLength={3} value={description} onChange={(event) => setDescription(event.target.value)} required placeholder="For example: cash received at counter"/></Field>
             </div>
             <p className="muted small">Recorded date and responsible staff account are saved by the server. The collection is allocated to this invoice.</p>
-            <div className="button-row"><Button type="button" variant="secondary" onClick={() => setActiveInvoice(null)}>Cancel</Button><Button disabled={busy}>{busy ? 'Saving…' : 'Record payment'}</Button></div>
+            {!cashbookAccounts.length && <p className="muted small">Create an account in Cashbook before recording a collection.</p>}<div className="button-row"><Button type="button" variant="secondary" onClick={() => setActiveInvoice(null)}>Cancel</Button><Button disabled={busy || !paymentAccountId}>{busy ? 'Saving…' : 'Record payment'}</Button></div>
           </form>}
           {creditInvoice?.id === invoice.id && <form className="collect-form" onSubmit={issueCreditNote}>
             <h3>Correct invoice · {invoice.reference}</h3>

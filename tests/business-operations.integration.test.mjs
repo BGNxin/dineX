@@ -29,6 +29,39 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
     const seed = await admin.query(`INSERT INTO dinex_users(username,display_name,role,password_hash) VALUES('testowner','Test Owner','superadmin','test-hash') RETURNING id`);
     const actorId = seed.rows[0].id;
 
+    await t.test('cashbook migration is repeatable and preserves existing schema records', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261125_cashbook_accounts.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const result = await admin.query(`SELECT to_regclass('dinex_cashbook_accounts') IS NOT NULL AS accounts,
+        to_regclass('dinex_cashbook_transfers') IS NOT NULL AS transfers,
+        (SELECT count(*)::int FROM dinex_users WHERE id=$1) AS preserved_users`, [actorId]);
+      assert.deepEqual(result.rows[0], { accounts: true, transfers: true, preserved_users: 1 });
+    });
+
+    await t.test('hospital kitchen migration is repeatable and stage constraints preserve quantity order', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261125_hospital_kitchen_operations.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const hospital = await admin.query(`INSERT INTO dinex_hospitals(name,created_by) VALUES('Kitchen Test Hospital',$1) RETURNING id`, [actorId]);
+      const order = await admin.query(`INSERT INTO dinex_hospital_service_orders(hospital_id,service_date,meal_slot,status,confirmed_by,confirmed_at,created_by)
+        VALUES($1,'2026-11-13','lunch','confirmed',$2,now(),$2) RETURNING id`, [hospital.rows[0].id,actorId]);
+      const line = await admin.query(`INSERT INTO dinex_hospital_service_order_lines(order_id,description,requested_quantity,confirmed_quantity) VALUES($1,'Rice plate',10,10) RETURNING id`, [order.rows[0].id]);
+      const centre = await admin.query(`INSERT INTO dinex_kitchen_centres(name,created_by) VALUES('Kitchen Test Centre',$1) RETURNING id`, [actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_hospital_kitchen_allocations(order_line_id,centre_id,assigned_quantity,prepared_quantity,created_by)
+        VALUES($1,$2,5,6,$3)`, [line.rows[0].id,centre.rows[0].id,actorId]), { code: '23514' });
+      const allocation = await admin.query(`INSERT INTO dinex_hospital_kitchen_allocations(order_line_id,centre_id,assigned_quantity,prepared_quantity,created_by)
+        VALUES($1,$2,10,8,$3) RETURNING id`, [line.rows[0].id,centre.rows[0].id,actorId]);
+      await assert.rejects(admin.query('UPDATE dinex_hospital_kitchen_allocations SET dispatched_quantity=9 WHERE id=$1', [allocation.rows[0].id]), { code: '23514' });
+      await admin.query(`UPDATE dinex_hospital_kitchen_allocations SET dispatched_quantity=8,accepted_quantity=7 WHERE id=$1`, [allocation.rows[0].id]);
+      const saved = await admin.query(`SELECT assigned_quantity,prepared_quantity,dispatched_quantity,accepted_quantity FROM dinex_hospital_kitchen_allocations WHERE id=$1`, [allocation.rows[0].id]);
+      assert.deepEqual(saved.rows[0], { assigned_quantity: 10, prepared_quantity: 8, dispatched_quantity: 8, accepted_quantity: 7 });
+      const cancellationMigration = await readFile(resolve('db/migrations/20261125_hospital_kitchen_cancellation.sql'), 'utf8');
+      await admin.query(cancellationMigration);
+      await admin.query(cancellationMigration);
+      await admin.query(`INSERT INTO dinex_hospital_kitchen_events(order_id,action,reason) VALUES($1,'cancelled','Cancelled before kitchen work started.')`, [order.rows[0].id]);
+    });
+
     await t.test('schema permission normalization preserves every known grant and explicit revocations', async () => {
       const expectedPermissions = permissionGroups.flatMap((group) => group.permissions.map(([permission]) => permission)).sort();
       const adminUser = await admin.query(`INSERT INTO dinex_users(username,display_name,role,password_hash,permissions)

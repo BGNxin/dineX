@@ -147,6 +147,58 @@ ALTER TABLE dinex_hospital_order_events DROP CONSTRAINT IF EXISTS dinex_hospital
 ALTER TABLE dinex_hospital_order_events ADD CONSTRAINT dinex_hospital_order_events_event_type_check CHECK (event_type IN ('created','corrected','confirmed','fulfilled','cancelled'));
 CREATE INDEX IF NOT EXISTS dinex_hospital_order_events_idx ON dinex_hospital_order_events(order_id,created_at);
 
+-- Hospital kitchen assignment and quantity milestones. Individual mess orders
+-- remain on their centre-neutral shared queue.
+CREATE TABLE IF NOT EXISTS dinex_kitchen_centres (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (length(btrim(name)) BETWEEN 2 AND 100),
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_kitchen_centres_name_idx ON dinex_kitchen_centres(lower(trim(name)));
+CREATE TABLE IF NOT EXISTS dinex_kitchen_centre_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  centre_id uuid NOT NULL REFERENCES dinex_kitchen_centres(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('created','updated','deactivated','reactivated')),
+  changes jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_kitchen_centre_events_idx ON dinex_kitchen_centre_events(centre_id,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS dinex_hospital_kitchen_allocations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_line_id uuid NOT NULL REFERENCES dinex_hospital_service_order_lines(id) ON DELETE RESTRICT,
+  centre_id uuid NOT NULL REFERENCES dinex_kitchen_centres(id) ON DELETE RESTRICT,
+  assigned_quantity integer NOT NULL CHECK (assigned_quantity > 0),
+  prepared_quantity integer CHECK (prepared_quantity IS NULL OR (prepared_quantity >= 0 AND prepared_quantity <= assigned_quantity)),
+  dispatched_quantity integer CHECK (dispatched_quantity IS NULL OR (dispatched_quantity >= 0 AND prepared_quantity IS NOT NULL AND dispatched_quantity <= prepared_quantity)),
+  accepted_quantity integer CHECK (accepted_quantity IS NULL OR (accepted_quantity >= 0 AND dispatched_quantity IS NOT NULL AND accepted_quantity <= dispatched_quantity)),
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  updated_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_hospital_kitchen_allocations_active_idx ON dinex_hospital_kitchen_allocations(order_line_id,centre_id) WHERE active;
+CREATE INDEX IF NOT EXISTS dinex_hospital_kitchen_allocations_centre_idx ON dinex_hospital_kitchen_allocations(centre_id,active,updated_at DESC);
+CREATE TABLE IF NOT EXISTS dinex_hospital_kitchen_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES dinex_hospital_service_orders(id) ON DELETE RESTRICT,
+  order_line_id uuid REFERENCES dinex_hospital_service_order_lines(id) ON DELETE RESTRICT,
+  allocation_id uuid REFERENCES dinex_hospital_kitchen_allocations(id) ON DELETE RESTRICT,
+  centre_id uuid REFERENCES dinex_kitchen_centres(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('assigned','prepared','dispatched','accepted','cancelled')),
+  reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 5 AND 500),
+  changes jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_hospital_kitchen_events_order_idx ON dinex_hospital_kitchen_events(order_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS dinex_hospital_kitchen_events_allocation_idx ON dinex_hospital_kitchen_events(allocation_id,created_at DESC);
+
 -- Hospital invoices snapshot quantities and rates entered by staff; order quantities and catalogue rates are never copied implicitly.
 CREATE TABLE IF NOT EXISTS dinex_hospital_invoices (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -643,3 +695,79 @@ CREATE TABLE IF NOT EXISTS dinex_cashbook_entry_events (
 CREATE INDEX IF NOT EXISTS dinex_cashbook_entries_date_idx ON dinex_cashbook_entries(occurred_on DESC,entry_number DESC);
 CREATE INDEX IF NOT EXISTS dinex_cashbook_entries_direction_method_idx ON dinex_cashbook_entries(direction,method,status);
 CREATE INDEX IF NOT EXISTS dinex_cashbook_entry_events_entry_idx ON dinex_cashbook_entry_events(entry_id,created_at);
+
+-- Cash/bank accounts and transfers. Existing source records remain authoritative;
+-- nullable account IDs preserve historical postings whose account is unknown.
+CREATE TABLE IF NOT EXISTS dinex_cashbook_accounts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (length(btrim(name)) BETWEEN 2 AND 100),
+  account_type text NOT NULL CHECK (account_type IN ('cash','bank')),
+  bank_name text,
+  account_suffix text CHECK (account_suffix IS NULL OR account_suffix ~ '^[0-9]{2,8}$'),
+  opening_balance numeric(12,2) NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+  opening_direction text NOT NULL DEFAULT 'in' CHECK (opening_direction IN ('in','out')),
+  opening_date date NOT NULL DEFAULT CURRENT_DATE,
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((account_type='bank' AND bank_name IS NOT NULL) OR (account_type='cash' AND bank_name IS NULL AND account_suffix IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dinex_cashbook_accounts_name_idx ON dinex_cashbook_accounts(lower(trim(name)));
+CREATE TABLE IF NOT EXISTS dinex_cashbook_account_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('created','updated','deactivated','reactivated')),
+  changes jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_account_events_idx ON dinex_cashbook_account_events(account_id,created_at DESC);
+
+ALTER TABLE dinex_cashbook_entries ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT;
+ALTER TABLE dinex_hospital_payments ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT;
+ALTER TABLE dinex_supplier_payments ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT;
+ALTER TABLE dinex_individual_payments ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT;
+ALTER TABLE dinex_expenses ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT;
+CREATE INDEX IF NOT EXISTS dinex_cashbook_entries_account_date_idx ON dinex_cashbook_entries(account_id,occurred_on DESC);
+CREATE INDEX IF NOT EXISTS dinex_hospital_payments_account_idx ON dinex_hospital_payments(account_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS dinex_supplier_payments_account_idx ON dinex_supplier_payments(account_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS dinex_individual_payments_account_idx ON dinex_individual_payments(account_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS dinex_expenses_account_date_idx ON dinex_expenses(account_id,incurred_on DESC);
+
+CREATE TABLE IF NOT EXISTS dinex_cashbook_transfers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  transfer_number bigserial UNIQUE NOT NULL,
+  from_account_id uuid NOT NULL REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT,
+  to_account_id uuid NOT NULL REFERENCES dinex_cashbook_accounts(id) ON DELETE RESTRICT,
+  transfer_type text NOT NULL CHECK (transfer_type IN ('transfer','deposit','withdrawal')),
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  occurred_on date NOT NULL,
+  reference text,
+  description text NOT NULL CHECK (length(btrim(description)) BETWEEN 3 AND 500),
+  status text NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','reversed')),
+  idempotency_key text NOT NULL UNIQUE,
+  request_hash text NOT NULL,
+  created_by uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (from_account_id <> to_account_id)
+);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_transfers_date_idx ON dinex_cashbook_transfers(occurred_on DESC,transfer_number DESC);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_transfers_from_date_idx ON dinex_cashbook_transfers(from_account_id,occurred_on DESC);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_transfers_to_date_idx ON dinex_cashbook_transfers(to_account_id,occurred_on DESC);
+CREATE TABLE IF NOT EXISTS dinex_cashbook_transfer_reversals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  transfer_id uuid NOT NULL UNIQUE REFERENCES dinex_cashbook_transfers(id) ON DELETE RESTRICT,
+  actor_user_id uuid NOT NULL REFERENCES dinex_users(id) ON DELETE RESTRICT,
+  reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 5 AND 500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS dinex_cashbook_transfer_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  transfer_id uuid NOT NULL REFERENCES dinex_cashbook_transfers(id) ON DELETE RESTRICT,
+  actor_user_id uuid REFERENCES dinex_users(id) ON DELETE SET NULL,
+  action text NOT NULL CHECK (action IN ('posted','reversed')),
+  reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dinex_cashbook_transfer_events_idx ON dinex_cashbook_transfer_events(transfer_id,created_at);

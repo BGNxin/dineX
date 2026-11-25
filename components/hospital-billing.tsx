@@ -9,6 +9,7 @@ type Line = { id: string; description: string; requestedQuantity: number; confir
 type Order = { id: string; hospitalId: string; hospitalName: string; serviceDate: string; mealSlot: string; status: string; lines: Line[] };
 type Invoice = { id: string; invoiceNumber: number; hospitalName: string; periodStart: string; periodEnd: string; total: number; paid: number; balance: number; lines: { quantity: number; unitRate: number; description: string }[] };
 type Payment = { id: string; paymentNumber: number; amount: number; method: string; reversed: boolean };
+type CashbookAccount = { id: string; name: string; accountType: 'cash' | 'bank'; active: boolean };
 async function read(response: Response) { const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || 'Request failed.'); return body; }
 
 export function HospitalBilling() {
@@ -16,6 +17,7 @@ export function HospitalBilling() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [cashbookAccounts, setCashbookAccounts] = useState<CashbookAccount[]>([]);
   const [hospital, setHospital] = useState('');
   const [lines, setLines] = useState<Record<string, { quantity: string; rate: string; orderId: string }>>({});
   const [periodStart, setPeriodStart] = useState('');
@@ -24,6 +26,7 @@ export function HospitalBilling() {
   const [payInvoice, setPayInvoice] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [method, setMethod] = useState('bank');
+  const [paymentAccountId, setPaymentAccountId] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -39,14 +42,17 @@ export function HospitalBilling() {
   const refresh = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [hospitalData, orderData, financeData] = await Promise.all([
+      const [hospitalData, orderData, financeData, accountData] = await Promise.all([
         read(await fetch('/api/hospitals?offset=0', { cache: 'no-store' })),
         read(await fetch('/api/hospital-orders?status=eligible&offset=0', { cache: 'no-store' })),
         read(await fetch('/api/hospital-invoices?offset=0&paymentsOffset=0', { cache: 'no-store' })),
+        read(await fetch('/api/cashbook/accounts', { cache: 'no-store' })),
       ]);
       setHospitals(hospitalData.hospitals); setHospitalMore(hospitalData.hasMore); setHospitalOffset(hospitalData.nextOffset);
       setOrders(orderData.orders); setOrderMore(orderData.hasMore); setOrderOffset(orderData.nextOffset);
       setInvoices(financeData.invoices); setPayments(financeData.payments);
+      setCashbookAccounts(accountData.accounts.filter((account: CashbookAccount) => account.active));
+      setPaymentAccountId((current) => accountData.accounts.some((account: CashbookAccount) => account.id === current && account.active) ? current : accountData.accounts.find((account: CashbookAccount) => account.active)?.id || '');
       setInvoiceMore(financeData.hasMoreInvoices); setInvoiceOffset(financeData.nextInvoicesOffset);
       setPaymentMore(financeData.hasMorePayments); setPaymentOffset(financeData.nextPaymentsOffset);
       setHospital((current) => current || hospitalData.hospitals[0]?.id || '');
@@ -94,7 +100,8 @@ export function HospitalBilling() {
     setBusy(true); setError('');
     try {
       if (!payInvoice || !payAmount) throw new Error('Choose an invoice and enter the payment amount.');
-      await read(await fetch('/api/hospital-payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: Number(payAmount), method, idempotencyKey: crypto.randomUUID(), allocations: [{ invoiceId: payInvoice, amount: Number(payAmount) }] }) }));
+      if (!paymentAccountId) throw new Error('Create or select an active cashbook account first.');
+      await read(await fetch('/api/hospital-payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId: paymentAccountId, amount: Number(payAmount), method, idempotencyKey: crypto.randomUUID(), allocations: [{ invoiceId: payInvoice, amount: Number(payAmount) }] }) }));
       setPayAmount(''); await refresh();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not record payment.'); }
     finally { setBusy(false); }
@@ -121,7 +128,7 @@ export function HospitalBilling() {
         <Button disabled={busy || !hospital} onClick={() => void makeInvoice()}>{busy ? 'Processing…' : 'Issue invoice from entered lines'}</Button>
       </Card>
       <Card><SectionTitle title="Invoices and balances" action={<a className="btn secondary" href="/api/export/hospital_invoices">Download CSV</a>}/>{invoices.filter((item) => !hospital || hospitals.find((entry) => entry.id === hospital)?.name === item.hospitalName).map((invoice) => <div className="summary-line" key={invoice.id}><span>{invoice.hospitalName} · #{invoice.invoiceNumber} · {invoice.periodStart}—{invoice.periodEnd}</span><b>Total ₹{invoice.total.toFixed(2)} · Paid ₹{invoice.paid.toFixed(2)} · Due ₹{invoice.balance.toFixed(2)}</b></div>)}{!invoices.length && <Empty title="No hospital invoices" description="Issued hospital invoices and their balances will appear here."/>}</Card>
-      <Card><SectionTitle title="Record a partial payment"/><div className="form-grid"><Field label="Invoice"><select value={payInvoice} onChange={(event) => setPayInvoice(event.target.value)}><option value="">Choose invoice</option>{invoices.filter((item) => item.balance > 0).map((item) => <option key={item.id} value={item.id}>#{item.invoiceNumber} · {item.hospitalName} · due ₹{item.balance.toFixed(2)}</option>)}</select></Field><Field label="Amount ₹"><input type="number" min="0.01" step="0.01" value={payAmount} onChange={(event) => setPayAmount(event.target.value)}/></Field><Field label="Method"><select value={method} onChange={(event) => setMethod(event.target.value)}>{['cash', 'upi', 'bank', 'other'].map((value) => <option key={value}>{value}</option>)}</select></Field></div><Button disabled={busy} onClick={() => void postPayment()}>{busy ? 'Processing…' : 'Record payment'}</Button></Card>
+      <Card><SectionTitle title="Record a partial payment"/><div className="form-grid"><Field label="Invoice"><select value={payInvoice} onChange={(event) => setPayInvoice(event.target.value)}><option value="">Choose invoice</option>{invoices.filter((item) => item.balance > 0).map((item) => <option key={item.id} value={item.id}>#{item.invoiceNumber} · {item.hospitalName} · due ₹{item.balance.toFixed(2)}</option>)}</select></Field><Field label="Amount ₹"><input type="number" min="0.01" step="0.01" value={payAmount} onChange={(event) => setPayAmount(event.target.value)}/></Field><Field label="Method"><select value={method} onChange={(event) => setMethod(event.target.value)}>{['cash', 'upi', 'bank', 'other'].map((value) => <option key={value}>{value}</option>)}</select></Field><Field label="Cash/bank account"><select value={paymentAccountId} onChange={(event) => setPaymentAccountId(event.target.value)}><option value="">Choose account</option>{cashbookAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></Field></div>{!cashbookAccounts.length && <p className="muted small">Create an account in Cashbook before recording a payment.</p>}<Button disabled={busy || !paymentAccountId} onClick={() => void postPayment()}>{busy ? 'Processing…' : 'Record payment'}</Button></Card>
       <Card><SectionTitle title="Payment history"/>{payments.map((payment) => <div className="summary-line" key={payment.id}><span>#{payment.paymentNumber} · {payment.method} · ₹{payment.amount.toFixed(2)}</span>{payment.reversed ? <Badge>Reversed</Badge> : <Button variant="danger" onClick={() => void reverse(payment)}>Reverse</Button>}</div>)}{!payments.length && <Empty title="No hospital payments" description="Receipts and reversals will appear here."/>}</Card>
       {(invoiceMore || paymentMore) && <Button variant="secondary" onClick={() => void loadMoreFinance()}>Load more invoices and payments</Button>}
     </>}

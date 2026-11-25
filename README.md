@@ -10,14 +10,15 @@ The app is a first-deployment prototype, not a production-ready accounting or ca
 |---|---|
 | Staff sign-in, sessions and user permissions | PostgreSQL-backed and integrated. Server routes enforce per-user grants; the active Super Admin invariant is protected transactionally. |
 | Hospital operations and billing | `/hospitals`, `/canteen` and the hospital panel in `/billing` use PostgreSQL. Hospital orders keep requested, confirmed and fulfilled quantities distinct; invoices require manually entered billed quantities, rates and explicit tax. Partial receipts and reversals are separate records. |
-| Individual mess orders, kitchen queue and billing | `/orders`, `/cloud-kitchen`, `/billing` and `/payments` use the shared persisted order lifecycle. Staff and configured-provider orders retain their source; invoice issuance, payments, allocations and reversals remain separate. |
+| Kitchen operations | `/cloud-kitchen` reads the PostgreSQL hospital kitchen board and existing individual mess queue. Hospital orders can be assigned across centres and progress through prepared, dispatched and accepted quantities with audit history; individual routing remains centre-neutral. |
+| Individual mess orders and billing | `/orders`, `/billing` and `/payments` use the shared persisted order lifecycle. Staff and configured-provider orders retain their source; invoice issuance, payments, allocations and reversals remain separate. |
 | Dishes, weekly menus and public menu | `/dishes`, `/menu` and `/` use PostgreSQL catalogue/menu APIs and canonical dish IDs. CSV dish import includes preview and duplicate handling. The public menu shows only published data. Actual client menu content remains to be supplied. |
 | Udhaar | `/udhaar` reads persisted customer invoices, allocations, credit notes and reversals; balances are derived from those records. |
 | Suppliers and purchases | `/purchases` uses PostgreSQL supplier, purchase and payment APIs. Payables are derived from posted purchases and payment allocations. |
-| Expenses and cashbook | `/cashbook` reads persisted expenses and payments with manual inflows. It supports expense entry and source-specific reversals; these records are not a reconciled accounting ledger. |
+| Cashbook | `/cashbook` manages PostgreSQL cash/bank accounts and opening balances, source-linked income/outflows (including expenses), account transfers, calculated daily closing, transaction filtering and audited reversals. It is an operational ledger, not a double-entry or reconciled accounting system. Historical transactions without reliable account information remain unassigned. |
 | Dashboard and reports | `/dashboard`, `/reports` and `/payments` use database-backed summaries and individual-order report APIs. Reports are basic summaries rather than a full accounting or reconciliation package. |
 | Business settings | `/settings` reads and saves the business name from PostgreSQL. Logo, contact details, tax profile and integrations are not persisted here. |
-| Catering bookings and inventory | Not implemented as PostgreSQL workflows. Catering entry is disabled instead of storing fake bookings; inventory is not available. |
+| Catering bookings and inventory | Catering entry is disabled because no booking workflow exists. Inventory is explicitly deferred and has no active UI or PostgreSQL workflow. |
 
 Operational pages do not use browser `localStorage` as a substitute for database persistence. Screens that have no backend workflow are identified as unavailable rather than silently populated with sample records. The local demo seed is an explicit database script, separate from frontend code.
 
@@ -63,7 +64,7 @@ Do not put secret values in tracked files or terminal output.
 - `/` — public read of the currently published weekday menu.
 - `/login`, `/dashboard`, `/users`, `/account/password` — staff access and account management.
 - `/hospitals`, `/canteen`, `/billing` — hospital meal operations, quantities, invoices and receipts.
-- `/orders`, `/cloud-kitchen`, `/payments`, `/udhaar` — individual order, kitchen and receivables workflows.
+- `/orders`, `/cloud-kitchen`, `/payments`, `/udhaar` — individual orders and centre-neutral queue, hospital kitchen operations, payments and receivables.
 - `/dishes`, `/menu` — canonical dish catalogue, CSV import and weekly menu publishing.
 - `/purchases` — suppliers, purchases and supplier balances.
 - `/cashbook` — expenses, inflows and source-linked payment movements.
@@ -71,7 +72,7 @@ Do not put secret values in tracked files or terminal output.
 - `/settings` — currently persisted business name only.
 - `/catering` — informational unavailable state; no booking records are accepted.
 
-The current route inventory and gaps are summarized in [module status](docs/modules/README.md). Kitchen-centre assignment and multi-centre routing remain deferred. The online ordering provider remains external; live connectivity and settlement require its contract and credentials.
+The current route inventory and gaps are summarized in [module status](docs/modules/README.md). Hospital kitchen assignment and multi-centre quantity tracking are available; individual mess routing remains centre-neutral. The online ordering provider remains external; live connectivity and settlement require its contract and credentials.
 
 ## Checks
 
@@ -87,4 +88,4 @@ Database integration tests require the isolated test database above. They must n
 
 ## Current limitations
 
-The repository has no migration-version ledger. Hospital agreements and rate policies, kitchen assignment/dispatch/delivery acceptance, inventory movements, catering bookings, comprehensive reporting/export filters, provider-specific integration, bank reconciliation and production operations remain incomplete. Billed quantities, rates and tax require explicit staff input; client/accountant policy decisions are still pending. Do not describe DINEX as production-ready based on passing tests or a successful build.
+The repository has no migration-version ledger. Hospital agreements and rate policies, inventory movements, catering bookings, comprehensive reporting/export filters, provider-specific integration, bank reconciliation and production operations remain incomplete. Billed quantities, rates and tax require explicit staff input; client/accountant policy decisions are still pending. Inventory is deferred; expenses continue to appear in Cashbook outflow. Do not describe DINEX as production-ready based on passing tests or a successful build.

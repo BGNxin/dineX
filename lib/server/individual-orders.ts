@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { calculateIndividualInvoice, decimalToMinor, fromMinor, normalizeIndividualOrder, normalizePayment, normalizePaymentAllocations, nextOrderStatus, validateReason, type OrderSource } from '../order-domain.ts';
+import { lockCashbookAccount } from './cashbook-account';
 
 const PAGE_SIZE = 50;
 const orderSelect = `
@@ -294,11 +295,13 @@ export async function postPayment(pool: Pool, input: unknown, actorId: string) {
   const body = input as Record<string, unknown>;
   const requestedCustomerId = body.customerId === undefined || body.customerId === null || body.customerId === '' ? null : body.customerId;
   if (requestedCustomerId !== null && (typeof requestedCustomerId !== 'string' || !uuidPattern.test(requestedCustomerId))) throw new Error('Choose a valid mess customer for this payment.');
+  const accountId = body.accountId;
+  if (typeof accountId !== 'string' || !uuidPattern.test(accountId)) throw new Error('Choose an active cashbook account for this payment.');
   if (payment.unallocatedPaise > 0 && !requestedCustomerId) throw new Error('Choose the customer receiving the unallocated advance.');
   const reference = typeof body.reference === 'string' ? body.reference.trim().slice(0, 160) || null : null;
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null;
   if ((body.reference !== undefined && typeof body.reference !== 'string') || (body.note !== undefined && typeof body.note !== 'string')) throw new Error('Payment reference and note must be text.');
-  const hash = requestHash({ customerId: requestedCustomerId, amount: payment.amount, method: payment.method, reference, note, allocations: payment.allocations.map(({ invoiceId, amount }) => ({ invoiceId, amount })).sort((a, b) => a.invoiceId.localeCompare(b.invoiceId)) });
+  const hash = requestHash({ customerId: requestedCustomerId, accountId, amount: payment.amount, method: payment.method, reference, note, allocations: payment.allocations.map(({ invoiceId, amount }) => ({ invoiceId, amount })).sort((a, b) => a.invoiceId.localeCompare(b.invoiceId)) });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -309,6 +312,7 @@ export async function postPayment(pool: Pool, input: unknown, actorId: string) {
       await client.query('COMMIT');
       return { payment: saved, duplicate: true };
     }
+    await lockCashbookAccount(client, accountId, payment.method);
     let customerId: string | null;
     const invoiceIds = payment.allocations.map((allocation) => allocation.invoiceId).sort();
     if (invoiceIds.length) {
@@ -336,8 +340,8 @@ export async function postPayment(pool: Pool, input: unknown, actorId: string) {
       const customer = await client.query('SELECT id FROM dinex_mess_customers WHERE id=$1 FOR SHARE', [customerId]);
       if (!customer.rows[0]) throw new Error('Mess customer was not found.');
     }
-    const inserted = await client.query(`INSERT INTO dinex_individual_payments(amount,method,customer_id,reference,note,idempotency_key,request_hash,posted_by)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [payment.amount, payment.method, customerId, reference, note, payment.idempotencyKey, hash, actorId]);
+    const inserted = await client.query(`INSERT INTO dinex_individual_payments(amount,method,customer_id,account_id,reference,note,idempotency_key,request_hash,posted_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [payment.amount, payment.method, customerId, accountId, reference, note, payment.idempotencyKey, hash, actorId]);
     if (payment.allocations.length) {
       const initialHash = requestHash({ paymentId: inserted.rows[0].id, allocations: payment.allocations.map(({ invoiceId, amount }) => ({ invoiceId, amount })).sort((a, b) => a.invoiceId.localeCompare(b.invoiceId)) });
       const batch = await client.query(`INSERT INTO dinex_individual_payment_allocation_batches(payment_id,idempotency_key,request_hash,actor_user_id)

@@ -13,8 +13,8 @@ The five supported slots are Tea, Breakfast, Lunch, Evening Tea and Dinner. Orde
 - Choose a hospital and service date to see its five meal slots. Record at most one order per slot/date; lines may refer to a catalogue dish or use a custom description.
 - Edit requested lines while an order is a draft, then confirm a manually entered quantity for every current line.
 - Correct requested and confirmed quantities on a confirmed, uninvoiced order with a reason. The corrected values are retained separately and an audit event is appended.
-- Record a fulfilled quantity for every confirmed line to move the order to fulfilled. Fulfilled values do not replace requested or confirmed values.
-- Cancel draft or confirmed orders with a reason, provided fulfillment has not been recorded and the order has not been invoiced.
+- For orders without kitchen assignments, record a fulfilled quantity for every confirmed line to move the order to fulfilled. When a kitchen assignment exists, fulfillment is derived from accepted quantities in Kitchen Operations instead.
+- Cancel draft or confirmed orders with a reason, provided kitchen work has not started and the order has not been invoiced. Pre-work active allocations are deactivated and audited; cancellation after any kitchen stage is rejected.
 - Expand order history to see who changed the order, when, why and the recorded before/after values.
 - Open `/billing` to issue a hospital invoice from eligible confirmed or fulfilled orders. Billing still requires staff to enter each billed quantity, rate and tax rate explicitly.
 
@@ -43,9 +43,9 @@ Order updates, confirmation, corrections, fulfillment and cancellation use trans
 
 ## Dependencies and remaining limitations
 
-Orders can reference active catalogue dishes when the operator has menu access; custom dish descriptions remain supported. Billing accepts confirmed and fulfilled orders but does not infer billed quantities, rates or tax.
+Orders can reference active catalogue dishes when the operator has menu access; custom dish descriptions remain supported. Billing accepts confirmed and fulfilled orders but does not infer billed quantities, rates or tax. See [Kitchen Operations](kitchen-operations.md) for centre assignment and acceptance.
 
-The `fulfilled` state records a manually entered completion quantity. It does not represent kitchen assignment, preparation, dispatch, delivery acceptance evidence or centre routing. Those workflows remain out of scope. Post-fulfillment corrections/cancellations, recurring hospital orders, service agreements/rate schedules and post-issue invoice correction are not implemented. The additive fulfillment DDL was applied to this machine's confirmed local `dinex` development database in a transaction; no production database was contacted and no business rows were changed. The full schema runner was not invoked because it also contains unrelated permission and legacy payment migration steps.
+For unassigned orders, `fulfilled` records a manually entered completion quantity. For assigned orders, Kitchen Operations tracks the centre stages and records fulfillment from accepted quantities. Post-fulfillment corrections, recurring hospital orders, service agreements/rate schedules and post-issue invoice correction are not implemented. Hospital kitchen assignment uses its own additive migrations; see the Kitchen Operations module for local schema application and verification status.
 
 ## Verification
 
