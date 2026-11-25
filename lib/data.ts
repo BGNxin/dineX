@@ -1,26 +1,23 @@
-export type Role = 'superadmin'|'admin'|'manager'|'staff';
-export type Dish = {id:string;name:string;marathi:string;price:number;category:string;active:boolean};
-export type BillItem = {dishId:string;name:string;price:number;qty:number};
-export type Bill = {id:string;customer:string;phone:string;business:string;hospitalId:string;items:BillItem[];subtotal:number;discount:number;gst:number;total:number;paid:number;paymentMode:string;createdAt:string;status:'active'|'void'};
-export type Entry = {id:string;kind:'in'|'out';category:string;amount:number;method:string;date:string;note:string};
-export type Order = {id:string;customer:string;phone:string;items:string;total:number;status:string;createdAt:string};
-export type Hospital = {id:string;name:string;contact:string;location:string};
-export type Catering = {id:string;name:string;date:string;guests:number;total:number;advance:number;status:string};
-export type User = {id:string;name:string;email:string;role:Role;active:boolean;permissions:string[]};
-export type Profile = {name:string;phone:string;email:string;address:string;gstin:string;footer:string;logo:string};
-export type Store = {role:Role;sessionType:'guest'|'staff';activeUserId:string|null;dishes:Dish[];bills:Bill[];entries:Entry[];orders:Order[];hospitals:Hospital[];caterings:Catering[];users:User[];profile:Profile;special:string;menus:Record<string,string[]>};
-export const id=()=>Math.random().toString(36).slice(2,10);
-export const money=(n:number)=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2,minimumFractionDigits:2});
-export const date=()=>new Date().toISOString();
-export const initial:Store={
- role:'superadmin',sessionType:'guest',activeUserId:null,
- dishes:[{id:'d1',name:'Poha',marathi:'पोहे',price:30,category:'Breakfast',active:true},{id:'d2',name:'Tea',marathi:'चहा',price:10,category:'Beverages',active:true},{id:'d3',name:'Veg Thali',marathi:'शाकाहारी थाळी',price:80,category:'Lunch',active:true},{id:'d4',name:'Dal Rice',marathi:'वरण भात',price:65,category:'Lunch',active:true},{id:'d5',name:'Khichdi',marathi:'खिचडी',price:60,category:'Dinner',active:true},{id:'d6',name:'Upma',marathi:'उपमा',price:35,category:'Breakfast',active:true},{id:'d7',name:'Masala Rice',marathi:'मसाला भात',price:70,category:'Dinner',active:true},{id:'d8',name:'Biscuits',marathi:'बिस्किटे',price:15,category:'Snacks',active:true}],
- bills:[{id:'FH-1001',customer:'Rahul Patil',phone:'9876543210',business:'canteen',hospitalId:'',items:[{dishId:'d3',name:'Veg Thali',price:80,qty:3}],subtotal:240,discount:0,gst:0,total:240,paid:0,paymentMode:'credit',createdAt:'2026-11-09T09:00:00.000Z',status:'active'},{id:'FH-1002',customer:'Sai Hospital',phone:'',business:'hospital',hospitalId:'h3',items:[{dishId:'d3',name:'Veg Thali',price:80,qty:20}],subtotal:1600,discount:0,gst:0,total:1600,paid:800,paymentMode:'cash',createdAt:'2026-11-09T08:00:00.000Z',status:'active'},{id:'FH-1003',customer:'Walk-in',phone:'',business:'canteen',hospitalId:'',items:[{dishId:'d1',name:'Poha',price:30,qty:2},{dishId:'d2',name:'Tea',price:10,qty:2}],subtotal:80,discount:0,gst:0,total:80,paid:80,paymentMode:'cash',createdAt:'2026-11-09T07:00:00.000Z',status:'active'}],
- entries:[{id:'e1',kind:'in',category:'Owner investment',amount:10000,method:'cash',date:'2026-11-09T09:00:00.000Z',note:'Opening capital'},{id:'e2',kind:'out',category:'Ingredients',amount:1800,method:'cash',date:'2026-11-09T08:00:00.000Z',note:'Vegetable supplier'}],
- orders:[{id:'CK-201',customer:'Amit Sharma',phone:'',items:'2 × Veg Thali, 1 × Tea',total:170,status:'New',createdAt:'2026-11-09T09:00:00.000Z'},{id:'CK-202',customer:'Priya Desai',phone:'',items:'1 × Khichdi',total:60,status:'Preparing',createdAt:'2026-11-09T08:30:00.000Z'}],
- hospitals:[{id:'h1',name:'City Care Hospital',contact:'',location:'Pune'},{id:'h2',name:'Lifeline Hospital',contact:'',location:'Pune'},{id:'h3',name:'Sai Hospital',contact:'',location:'Pimpri'}],
- caterings:[{id:'c1',name:'Wedding Function',date:'2026-11-20',guests:200,total:40000,advance:10000,status:'Confirmed'},{id:'c2',name:'Office Lunch',date:'2026-11-25',guests:60,total:9000,advance:0,status:'Enquiry'}],
- users:[{id:'u1',name:'Platform Super Admin',email:'superadmin@example.com',role:'superadmin',active:true,permissions:[]},{id:'u2',name:'Development Admin',email:'developer@example.com',role:'admin',active:true,permissions:['technical.view','staff.manage']},{id:'u3',name:'FoodHub Owner',email:'owner@example.com',role:'manager',active:true,permissions:[]},{id:'u4',name:'Billing Staff',email:'billing@example.com',role:'staff',active:true,permissions:['orders.view','billing.create','payments.record']},{id:'u5',name:'Kitchen Staff',email:'kitchen@example.com',role:'staff',active:true,permissions:['orders.view','orders.update']}],
- profile:{name:'FoodHub Canteen & Catering',phone:'',email:'',address:'',gstin:'',footer:'Thank you for your order!',logo:''},special:'Masala Khichdi',menus:{tea:['d2'],breakfast:['d1','d6'],lunch:['d3','d4'],eveningTea:['d2','d8'],dinner:['d5','d7']}
-};
-export const nav=[{href:'/dashboard',label:'Dashboard',icon:'LayoutDashboard'},{href:'/hospitals',label:'Hospitals',icon:'Hospital'},{href:'/canteen',label:'Canteen',icon:'HeartPulse'},{href:'/catering',label:'Catering',icon:'CalendarDays'},{href:'/cloud-kitchen',label:'Cloud Kitchen',icon:'ShoppingBag'},{href:'/orders',label:'All Orders',icon:'ClipboardList'},{href:'/billing',label:'New Bill',icon:'ReceiptText'},{href:'/udhaar',label:'Udhaar',icon:'HandCoins'},{href:'/payments',label:'Payments',icon:'Wallet'},{href:'/cashbook',label:'Cashbook',icon:'ArrowLeftRight'},{href:'/dishes',label:'Dishes & Prices',icon:'UtensilsCrossed'},{href:'/menu',label:"Today's Menu",icon:'BookOpen'},{href:'/reports',label:'Reports',icon:'ChartColumnIncreasing'},{href:'/users',label:'Staff Users & Permissions',icon:'UsersRound'},{href:'/settings',label:'Settings',icon:'Settings'}];
+export type Role = 'superadmin' | 'admin' | 'manager' | 'staff';
+
+export const money = (value: number) =>
+  `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
+
+export const nav = [
+  { href: '/dashboard', label: 'Dashboard', icon: 'LayoutDashboard' },
+  { href: '/hospitals', label: 'Hospitals', icon: 'Hospital' },
+  { href: '/canteen', label: 'Canteen', icon: 'HeartPulse' },
+  { href: '/catering', label: 'Catering', icon: 'CalendarDays' },
+  { href: '/cloud-kitchen', label: 'Cloud Kitchen', icon: 'ShoppingBag' },
+  { href: '/orders', label: 'All Orders', icon: 'ClipboardList' },
+  { href: '/billing', label: 'New Bill', icon: 'ReceiptText' },
+  { href: '/udhaar', label: 'Udhaar', icon: 'HandCoins' },
+  { href: '/purchases', label: 'Purchases', icon: 'PackageCheck' },
+  { href: '/payments', label: 'Payments', icon: 'Wallet' },
+  { href: '/cashbook', label: 'Cashbook', icon: 'ArrowLeftRight' },
+  { href: '/dishes', label: 'Dishes & Prices', icon: 'UtensilsCrossed' },
+  { href: '/menu', label: "Today's Menu", icon: 'BookOpen' },
+  { href: '/reports', label: 'Reports', icon: 'ChartColumnIncreasing' },
+  { href: '/users', label: 'Staff Users & Permissions', icon: 'UsersRound' },
+  { href: '/settings', label: 'Settings', icon: 'Settings' },
+];

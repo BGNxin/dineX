@@ -1,6 +1,7 @@
 import { db, currentUser, sameOrigin } from '@/lib/server/auth';
 import { hasPermission } from '@/lib/server/permissions';
 import { asRecord, jsonBodyLimited, requiredText } from '@/lib/server/operations';
+import { hospitalOrderSelect } from '@/lib/server/hospital-orders';
 import { jsonError, jsonOk } from '@/lib/server/http';
 
 type Context = { params: Promise<{ id: string }> };
@@ -36,9 +37,7 @@ export async function POST(request: Request, { params }: Context) {
     for (const line of confirmations) await client.query('UPDATE dinex_hospital_service_order_lines SET confirmed_quantity=$2 WHERE id=$1', [line.lineId, line.quantity]);
     await client.query(`UPDATE dinex_hospital_service_orders SET status='confirmed',confirmed_by=$2,confirmed_at=now(),updated_at=now() WHERE id=$1`, [id, actor.id]);
     await client.query(`INSERT INTO dinex_hospital_order_events(order_id,actor_user_id,event_type,reason,changes) VALUES($1,$2,'confirmed',$3,$4::jsonb)`, [id, actor.id, reason, JSON.stringify({ before, after: confirmations })]);
-    const { rows } = await client.query(`SELECT o.id,o.hospital_id AS "hospitalId",h.name AS "hospitalName",o.service_date::text AS "serviceDate",o.meal_slot AS "mealSlot",o.status,o.note,o.confirmed_at AS "confirmedAt",
-      COALESCE(json_agg(json_build_object('id',l.id,'dishId',l.dish_id,'description',l.description,'requestedQuantity',l.requested_quantity,'confirmedQuantity',l.confirmed_quantity) ORDER BY l.created_at,l.id) FILTER(WHERE l.id IS NOT NULL),'[]'::json) AS lines
-      FROM dinex_hospital_service_orders o JOIN dinex_hospitals h ON h.id=o.hospital_id LEFT JOIN dinex_hospital_service_order_lines l ON l.order_id=o.id WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
+    const { rows } = await client.query(`${hospitalOrderSelect} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
     await client.query('COMMIT');
     return jsonOk({ order: rows[0] });
   } catch (error) {

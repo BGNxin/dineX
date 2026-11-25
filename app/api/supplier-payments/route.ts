@@ -3,6 +3,7 @@ import { hasPermission } from '@/lib/server/permissions';
 import { asRecord, idempotencyKey, jsonBodyLimited, offsetFrom, pageResult, stableHash, validMoney, requiredText } from '@/lib/server/operations';
 import { decimalToMinor } from '@/lib/order-domain';
 import { jsonError, jsonOk } from '@/lib/server/http';
+import { lockCashbookAccount } from '@/lib/server/cashbook-account';
 
 export async function GET(request: Request) {
   const actor = await currentUser().catch(() => null);
@@ -38,6 +39,7 @@ export async function POST(request: Request) {
   try {
     const body = asRecord(await jsonBodyLimited(request));
     if (typeof body.supplierId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.supplierId)) return jsonError('Choose a valid supplier.', 400);
+    if (typeof body.accountId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.accountId)) return jsonError('Choose an active cashbook account for this payment.', 400);
     const amount = validMoney(body.amount, 'Payment amount');
     if (typeof body.method !== 'string' || !['cash','upi','bank','other'].includes(body.method)) return jsonError('Choose a supported payment method.', 400);
     const key = idempotencyKey(body.idempotencyKey); requestKey = key;
@@ -54,7 +56,7 @@ export async function POST(request: Request) {
     if (new Set(allocations.map((item) => item.purchaseId)).size !== allocations.length) return jsonError('A purchase may appear only once in an allocation.', 400);
     const allocatedPaise = allocations.reduce((total, allocation) => total + decimalToMinor(allocation.amount, 'Allocation amount', 100000000000), 0);
     if (allocatedPaise !== decimalToMinor(amount, 'Payment amount', 100000000000)) return jsonError('Allocation amounts must equal the payment amount.', 400);
-    const hash = stableHash({ supplierId: body.supplierId, amount, method: body.method, reference, note, allocations: allocations.slice().sort((a,b)=>a.purchaseId.localeCompare(b.purchaseId)) });
+    const hash = stableHash({ supplierId: body.supplierId, accountId: body.accountId, amount, method: body.method, reference, note, allocations: allocations.slice().sort((a,b)=>a.purchaseId.localeCompare(b.purchaseId)) });
     requestHash = hash;
     await client.query('BEGIN');
     const duplicate = await client.query('SELECT id,request_hash FROM dinex_supplier_payments WHERE idempotency_key=$1 FOR UPDATE', [key]);
@@ -63,6 +65,7 @@ export async function POST(request: Request) {
       await client.query('COMMIT');
       return jsonOk({ paymentId: duplicate.rows[0].id, duplicate: true });
     }
+    await lockCashbookAccount(client, body.accountId, body.method);
     const purchaseIds = allocations.map((item) => item.purchaseId).sort();
     const purchases = await client.query(`SELECT id,supplier_id,status,subtotal::float8 AS total FROM dinex_supplier_purchases WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [purchaseIds]);
     if (purchases.rowCount !== purchaseIds.length) { await client.query('ROLLBACK'); return jsonError('One or more purchases were not found.', 404); }
@@ -74,7 +77,7 @@ export async function POST(request: Request) {
       WHERE p.id=ANY($1::uuid[]) GROUP BY p.id`, [purchaseIds]);
     const due = new Map(dueRows.rows.map((row) => [row.id, decimalToMinor(row.total, 'Purchase total', 100000000000) - decimalToMinor(row.paid, 'Paid amount', 100000000000)]));
     for (const allocation of allocations) if (decimalToMinor(allocation.amount, 'Allocation', 100000000000) > (due.get(allocation.purchaseId) ?? 0)) { await client.query('ROLLBACK'); return jsonError('An allocation exceeds a purchase outstanding balance.', 409); }
-    const inserted = await client.query(`INSERT INTO dinex_supplier_payments(supplier_id,amount,method,reference,note,idempotency_key,request_hash,posted_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [body.supplierId,amount,body.method,reference||null,note||null,key,hash,actor.id]);
+    const inserted = await client.query(`INSERT INTO dinex_supplier_payments(supplier_id,amount,method,account_id,reference,note,idempotency_key,request_hash,posted_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [body.supplierId,amount,body.method,body.accountId,reference||null,note||null,key,hash,actor.id]);
     for (const allocation of allocations) await client.query('INSERT INTO dinex_supplier_payment_allocations(payment_id,purchase_id,amount) VALUES($1,$2,$3)', [inserted.rows[0].id,allocation.purchaseId,allocation.amount]);
     await client.query('COMMIT');
     return jsonOk({ paymentId: inserted.rows[0].id, duplicate: false }, 201);
@@ -86,7 +89,7 @@ export async function POST(request: Request) {
       if (prior.rows[0]) return prior.rows[0].request_hash === requestHash ? jsonOk({ paymentId: prior.rows[0].id, duplicate: true }) : jsonError('This idempotency key was used for a different supplier payment.', 409);
     }
     const message = error instanceof Error ? error.message : '';
-    if (/required|between|characters|valid|greater than|allocate|allocation|idempotency|JSON/i.test(message)) return jsonError(message, 400);
+    if (/required|between|characters|valid|account|greater than|allocate|allocation|idempotency|JSON/i.test(message)) return jsonError(message, 400);
     console.error('Supplier payment create failed:', error);
     return jsonError('Could not post supplier payment.', 500);
   } finally { client.release(); }

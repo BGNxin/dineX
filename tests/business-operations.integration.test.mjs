@@ -29,6 +29,39 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
     const seed = await admin.query(`INSERT INTO dinex_users(username,display_name,role,password_hash) VALUES('testowner','Test Owner','superadmin','test-hash') RETURNING id`);
     const actorId = seed.rows[0].id;
 
+    await t.test('cashbook migration is repeatable and preserves existing schema records', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261125_cashbook_accounts.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const result = await admin.query(`SELECT to_regclass('dinex_cashbook_accounts') IS NOT NULL AS accounts,
+        to_regclass('dinex_cashbook_transfers') IS NOT NULL AS transfers,
+        (SELECT count(*)::int FROM dinex_users WHERE id=$1) AS preserved_users`, [actorId]);
+      assert.deepEqual(result.rows[0], { accounts: true, transfers: true, preserved_users: 1 });
+    });
+
+    await t.test('hospital kitchen migration is repeatable and stage constraints preserve quantity order', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261125_hospital_kitchen_operations.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const hospital = await admin.query(`INSERT INTO dinex_hospitals(name,created_by) VALUES('Kitchen Test Hospital',$1) RETURNING id`, [actorId]);
+      const order = await admin.query(`INSERT INTO dinex_hospital_service_orders(hospital_id,service_date,meal_slot,status,confirmed_by,confirmed_at,created_by)
+        VALUES($1,'2026-11-13','lunch','confirmed',$2,now(),$2) RETURNING id`, [hospital.rows[0].id,actorId]);
+      const line = await admin.query(`INSERT INTO dinex_hospital_service_order_lines(order_id,description,requested_quantity,confirmed_quantity) VALUES($1,'Rice plate',10,10) RETURNING id`, [order.rows[0].id]);
+      const centre = await admin.query(`INSERT INTO dinex_kitchen_centres(name,created_by) VALUES('Kitchen Test Centre',$1) RETURNING id`, [actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_hospital_kitchen_allocations(order_line_id,centre_id,assigned_quantity,prepared_quantity,created_by)
+        VALUES($1,$2,5,6,$3)`, [line.rows[0].id,centre.rows[0].id,actorId]), { code: '23514' });
+      const allocation = await admin.query(`INSERT INTO dinex_hospital_kitchen_allocations(order_line_id,centre_id,assigned_quantity,prepared_quantity,created_by)
+        VALUES($1,$2,10,8,$3) RETURNING id`, [line.rows[0].id,centre.rows[0].id,actorId]);
+      await assert.rejects(admin.query('UPDATE dinex_hospital_kitchen_allocations SET dispatched_quantity=9 WHERE id=$1', [allocation.rows[0].id]), { code: '23514' });
+      await admin.query(`UPDATE dinex_hospital_kitchen_allocations SET dispatched_quantity=8,accepted_quantity=7 WHERE id=$1`, [allocation.rows[0].id]);
+      const saved = await admin.query(`SELECT assigned_quantity,prepared_quantity,dispatched_quantity,accepted_quantity FROM dinex_hospital_kitchen_allocations WHERE id=$1`, [allocation.rows[0].id]);
+      assert.deepEqual(saved.rows[0], { assigned_quantity: 10, prepared_quantity: 8, dispatched_quantity: 8, accepted_quantity: 7 });
+      const cancellationMigration = await readFile(resolve('db/migrations/20261125_hospital_kitchen_cancellation.sql'), 'utf8');
+      await admin.query(cancellationMigration);
+      await admin.query(cancellationMigration);
+      await admin.query(`INSERT INTO dinex_hospital_kitchen_events(order_id,action,reason) VALUES($1,'cancelled','Cancelled before kitchen work started.')`, [order.rows[0].id]);
+    });
+
     await t.test('schema permission normalization preserves every known grant and explicit revocations', async () => {
       const expectedPermissions = permissionGroups.flatMap((group) => group.permissions.map(([permission]) => permission)).sort();
       const adminUser = await admin.query(`INSERT INTO dinex_users(username,display_name,role,password_hash,permissions)
@@ -45,11 +78,13 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
     await t.test('weekly menu entries provide the same date-based dishes to public and staff reads', async () => {
       const dish = await admin.query(`INSERT INTO dinex_dishes(name,category,unit_rate) VALUES('Thursday dal','Lunch',75) RETURNING id`);
       const menu = await admin.query(`INSERT INTO dinex_weekly_menus(week_start,created_by) VALUES('2026-11-09',$1) RETURNING id`, [actorId]);
-      await admin.query(`INSERT INTO dinex_weekly_menu_items(weekly_menu_id,weekday,meal_slot,dish_id,available) VALUES($1,4,'lunch',$2,true)`, [menu.rows[0].id,dish.rows[0].id]);
+      await admin.query(`INSERT INTO dinex_weekly_menu_items(weekly_menu_id,weekday,meal_slot,dish_id,available,is_special) VALUES($1,4,'lunch',$2,true,true)`, [menu.rows[0].id,dish.rows[0].id]);
       await admin.query(`UPDATE dinex_weekly_menus SET status='published',published_at=now(),published_by=$2 WHERE id=$1`, [menu.rows[0].id,actorId]);
-      const publicRead = await admin.query(`SELECT d.name FROM dinex_weekly_menus m JOIN dinex_weekly_menu_items i ON i.weekly_menu_id=m.id JOIN dinex_dishes d ON d.id=i.dish_id
+      const publicRead = await admin.query(`SELECT d.name,i.is_special FROM dinex_weekly_menus m JOIN dinex_weekly_menu_items i ON i.weekly_menu_id=m.id JOIN dinex_dishes d ON d.id=i.dish_id
         WHERE m.week_start='2026-11-09' AND m.status='published' AND i.weekday=4 AND i.meal_slot='lunch' AND i.available AND d.active`);
-      assert.deepEqual(publicRead.rows.map(row=>row.name),['Thursday dal']);
+      assert.deepEqual(publicRead.rows,[{name:'Thursday dal',is_special:true}]);
+      const secondDish = await admin.query(`INSERT INTO dinex_dishes(name,category) VALUES('Thursday special side','Lunch') RETURNING id`);
+      await assert.rejects(admin.query(`INSERT INTO dinex_weekly_menu_items(weekly_menu_id,weekday,meal_slot,dish_id,is_special) VALUES($1,4,'dinner',$2,true)`,[menu.rows[0].id,secondDish.rows[0].id]),{code:'23505'});
       const competingDraft = await admin.query(`INSERT INTO dinex_weekly_menus(week_start,created_by) VALUES('2026-11-09',$1) RETURNING id`,[actorId]);
       await assert.rejects(admin.query(`UPDATE dinex_weekly_menus SET status='published',published_at=now(),published_by=$2 WHERE id=$1`,[competingDraft.rows[0].id,actorId]), { code:'23505' });
     });
@@ -65,6 +100,15 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
         FROM dinex_hospital_service_orders o JOIN dinex_hospital_service_order_lines l ON l.order_id=o.id WHERE o.id=$1`,[order.rows[0].id]);
       assert.deepEqual(saved.rows[0],{status:'confirmed',requested_quantity:30,confirmed_quantity:25,events:1});
       await assert.rejects(admin.query(`INSERT INTO dinex_hospital_service_orders(hospital_id,service_date,meal_slot) VALUES($1,'2026-11-12','lunch')`,[hospital.rows[0].id]),{code:'23505'});
+      await admin.query(`UPDATE dinex_hospital_service_order_lines SET fulfilled_quantity=21 WHERE id=$1`,[line.rows[0].id]);
+      await admin.query(`UPDATE dinex_hospital_service_orders SET status='fulfilled',fulfilled_by=$2,fulfilled_at=now() WHERE id=$1`,[order.rows[0].id,actorId]);
+      await admin.query(`INSERT INTO dinex_hospital_order_events(order_id,actor_user_id,event_type,reason,changes) VALUES($1,$2,'fulfilled','Delivery quantity recorded.',$3::jsonb)`,[order.rows[0].id,actorId,JSON.stringify({ fulfilledQuantity:21 })]);
+      await admin.query(schemaSql);
+      const fulfilled = await admin.query(`SELECT o.status,l.requested_quantity,l.confirmed_quantity,l.fulfilled_quantity,
+        o.fulfilled_by IS NOT NULL AS has_actor,o.fulfilled_at IS NOT NULL AS has_time,
+        (SELECT count(*)::int FROM dinex_hospital_order_events e WHERE e.order_id=o.id AND e.event_type='fulfilled') AS fulfillment_events
+        FROM dinex_hospital_service_orders o JOIN dinex_hospital_service_order_lines l ON l.order_id=o.id WHERE o.id=$1`,[order.rows[0].id]);
+      assert.deepEqual(fulfilled.rows[0],{status:'fulfilled',requested_quantity:30,confirmed_quantity:25,fulfilled_quantity:21,has_actor:true,has_time:true,fulfillment_events:1});
     });
 
     await t.test('supplier payment allocation reduces outstanding and reversal restores it without deleting history', async () => {

@@ -1,2 +1,59 @@
-import {createHash} from 'node:crypto';import {db,currentUser,sameOrigin} from '@/lib/server/auth';import {hasPermission} from '@/lib/server/permissions';import {asRecord,jsonBodyLimited,validMoney} from '@/lib/server/operations';import {jsonError,jsonOk} from '@/lib/server/http';
-export async function POST(request:Request){if(!sameOrigin(request))return jsonError('Invalid request origin.',403);const actor=await currentUser().catch(()=>null);if(!actor||!hasPermission(actor,'payments.record'))return jsonError('Payment recording permission required.',403);const client=await db().connect();try{const b=asRecord(await jsonBodyLimited(request));const amount=validMoney(b.amount,'Payment amount');if(typeof b.method!=='string'||!['cash','upi','bank','other'].includes(b.method))return jsonError('Choose a supported payment method.',400);if(typeof b.idempotencyKey!=='string'||!/^[-A-Za-z0-9._:]{8,128}$/.test(b.idempotencyKey)||!Array.isArray(b.allocations)||!b.allocations.length||b.allocations.length>100)return jsonError('Provide an idempotency key and invoice allocations.',400);const allocations=b.allocations.map((x)=>{if(!x||typeof x.invoiceId!=='string')throw Error('Choose valid invoices.');return{invoiceId:x.invoiceId,amount:validMoney(x.amount,'Allocation amount')}});if(new Set(allocations.map(x=>x.invoiceId)).size!==allocations.length)return jsonError('Each invoice can only appear once.',400);const sum=Math.round(allocations.reduce((s,x)=>s+x.amount,0)*100);if(sum!==Math.round(amount*100))return jsonError('Payment must be fully allocated across the selected invoices.',400);const requestHash=createHash('sha256').update(JSON.stringify({amount,method:b.method,allocations:allocations.slice().sort((a,b)=>a.invoiceId.localeCompare(b.invoiceId))})).digest('hex');await client.query('BEGIN');const old=await client.query('SELECT id,request_hash FROM dinex_hospital_payments WHERE idempotency_key=$1 FOR UPDATE',[b.idempotencyKey]);if(old.rows[0]){if(old.rows[0].request_hash!==requestHash)throw Error('IDEMPOTENCY_CONFLICT');await client.query('COMMIT');return jsonOk({paymentId:old.rows[0].id,duplicate:true},200);}const ids=allocations.map(x=>x.invoiceId).sort();const invoices=await client.query(`SELECT i.id,i.hospital_id,i.total,COALESCE((SELECT sum(a.amount) FROM dinex_hospital_payment_allocations a JOIN dinex_hospital_payments p ON p.id=a.payment_id WHERE a.invoice_id=i.id AND NOT EXISTS(SELECT 1 FROM dinex_hospital_payment_reversals r WHERE r.payment_id=p.id)),0) paid FROM dinex_hospital_invoices i WHERE i.id=ANY($1::uuid[]) AND i.status='issued' ORDER BY i.id FOR UPDATE`,[ids]);if(invoices.rowCount!==ids.length)throw Error('Select existing issued invoices.');const hospitalId=invoices.rows[0].hospital_id;let total=0;for(const allocation of allocations){const inv=invoices.rows.find(x=>x.id===allocation.invoiceId);if(inv.hospital_id!==hospitalId)throw Error('One receipt cannot cover different hospitals.');if(Math.round(allocation.amount*100)>Math.round((Number(inv.total)-Number(inv.paid))*100))throw Error('Allocation exceeds invoice outstanding.');total+=Math.round(allocation.amount*100);}if(total!==Math.round(amount*100))throw Error('Payment allocation totals do not match.');const payment=await client.query(`INSERT INTO dinex_hospital_payments(hospital_id,amount,method,reference,idempotency_key,request_hash,posted_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[hospitalId,amount,b.method,typeof b.reference==='string'?b.reference.slice(0,160):null,b.idempotencyKey,requestHash,actor.id]);for(const a of allocations)await client.query('INSERT INTO dinex_hospital_payment_allocations(payment_id,invoice_id,amount) VALUES($1,$2,$3)',[payment.rows[0].id,a.invoiceId,a.amount]);await client.query('COMMIT');return jsonOk({paymentId:payment.rows[0].id,duplicate:false},201);}catch(e){await client.query('ROLLBACK');const msg=e instanceof Error?e.message:'';if(msg==='IDEMPOTENCY_CONFLICT')return jsonError('Idempotency key conflict.',409);if(/Select|allocation|outstanding|hospitals/.test(msg))return jsonError(msg,409);if(/amount|supported|invoice|key|Provide|valid|JSON/.test(msg))return jsonError(msg,400);console.error('Hospital payment failed:',e);return jsonError('Could not post hospital payment.',500);}finally{client.release();}}
+import { createHash } from 'node:crypto';
+import { db, currentUser, sameOrigin } from '@/lib/server/auth';
+import { hasPermission } from '@/lib/server/permissions';
+import { asRecord, jsonBodyLimited, validMoney } from '@/lib/server/operations';
+import { jsonError, jsonOk } from '@/lib/server/http';
+import { lockCashbookAccount } from '@/lib/server/cashbook-account';
+
+export async function POST(request: Request) {
+  if (!sameOrigin(request)) return jsonError('Invalid request origin.', 403);
+  const actor = await currentUser().catch(() => null);
+  if (!actor || !hasPermission(actor, 'payments.record')) return jsonError('Payment recording permission required.', 403);
+  const client = await db().connect();
+  try {
+    const body = asRecord(await jsonBodyLimited(request));
+    if (typeof body.accountId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.accountId)) return jsonError('Choose an active cashbook account for this payment.', 400);
+    const amount = validMoney(body.amount, 'Payment amount');
+    if (typeof body.method !== 'string' || !['cash', 'upi', 'bank', 'other'].includes(body.method)) return jsonError('Choose a supported payment method.', 400);
+    if (typeof body.idempotencyKey !== 'string' || !/^[-A-Za-z0-9._:]{8,128}$/.test(body.idempotencyKey) || !Array.isArray(body.allocations) || !body.allocations.length || body.allocations.length > 100) return jsonError('Provide an idempotency key and invoice allocations.', 400);
+    const allocations = body.allocations.map((item) => {
+      if (!item || typeof item.invoiceId !== 'string') throw new Error('Choose valid invoices.');
+      return { invoiceId: item.invoiceId, amount: validMoney(item.amount, 'Allocation amount') };
+    });
+    if (new Set(allocations.map((item) => item.invoiceId)).size !== allocations.length) return jsonError('Each invoice can only appear once.', 400);
+    const sum = allocations.reduce((total, item) => total + Math.round(item.amount * 100), 0);
+    if (sum !== Math.round(amount * 100)) return jsonError('Payment must be fully allocated across the selected invoices.', 400);
+    const requestHash = createHash('sha256').update(JSON.stringify({ accountId: body.accountId, amount, method: body.method, allocations: allocations.slice().sort((a, b) => a.invoiceId.localeCompare(b.invoiceId)) })).digest('hex');
+    await client.query('BEGIN');
+    const old = await client.query('SELECT id,request_hash FROM dinex_hospital_payments WHERE idempotency_key=$1 FOR UPDATE', [body.idempotencyKey]);
+    if (old.rows[0]) {
+      if (old.rows[0].request_hash !== requestHash) { await client.query('ROLLBACK'); return jsonError('Idempotency key conflict.', 409); }
+      await client.query('COMMIT');
+      return jsonOk({ paymentId: old.rows[0].id, duplicate: true }, 200);
+    }
+    await lockCashbookAccount(client, body.accountId, body.method);
+    const invoiceIds = allocations.map((item) => item.invoiceId).sort();
+    const invoices = await client.query(`SELECT i.id,i.hospital_id,i.total,COALESCE((SELECT sum(a.amount) FROM dinex_hospital_payment_allocations a JOIN dinex_hospital_payments p ON p.id=a.payment_id WHERE a.invoice_id=i.id AND NOT EXISTS(SELECT 1 FROM dinex_hospital_payment_reversals r WHERE r.payment_id=p.id)),0) paid
+      FROM dinex_hospital_invoices i WHERE i.id=ANY($1::uuid[]) AND i.status='issued' ORDER BY i.id FOR UPDATE`, [invoiceIds]);
+    if (invoices.rowCount !== invoiceIds.length) { await client.query('ROLLBACK'); return jsonError('Select existing issued invoices.', 409); }
+    const hospitalId = invoices.rows[0].hospital_id;
+    for (const allocation of allocations) {
+      const invoice = invoices.rows.find((row) => row.id === allocation.invoiceId);
+      if (!invoice || invoice.hospital_id !== hospitalId) { await client.query('ROLLBACK'); return jsonError('One receipt cannot cover different hospitals.', 409); }
+      if (Math.round(allocation.amount * 100) > Math.round((Number(invoice.total) - Number(invoice.paid)) * 100)) { await client.query('ROLLBACK'); return jsonError('Allocation exceeds invoice outstanding.', 409); }
+    }
+    const payment = await client.query(`INSERT INTO dinex_hospital_payments(hospital_id,amount,method,account_id,reference,idempotency_key,request_hash,posted_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [hospitalId, amount, body.method, body.accountId, typeof body.reference === 'string' ? body.reference.slice(0, 160) : null, body.idempotencyKey, requestHash, actor.id]);
+    for (const allocation of allocations) await client.query('INSERT INTO dinex_hospital_payment_allocations(payment_id,invoice_id,amount) VALUES($1,$2,$3)', [payment.rows[0].id, allocation.invoiceId, allocation.amount]);
+    await client.query('COMMIT');
+    return jsonOk({ paymentId: payment.rows[0].id, duplicate: false }, 201);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error instanceof Error && error.message === 'PAYLOAD_TOO_LARGE') return jsonError('Request body exceeds the 1 MB limit.', 413);
+    const message = error instanceof Error ? error.message : '';
+    if (/allocation|outstanding|hospitals|Idempotency/.test(message)) return jsonError(message, 409);
+    if (/amount|supported|invoice|key|Provide|valid|account|JSON/.test(message)) return jsonError(message, 400);
+    console.error('Hospital payment failed:', error);
+    return jsonError('Could not post hospital payment.', 500);
+  } finally { client.release(); }
+}

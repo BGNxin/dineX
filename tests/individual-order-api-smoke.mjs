@@ -7,8 +7,11 @@ const username=process.env.DINEX_TEST_USERNAME;
 const password=process.env.DINEX_TEST_PASSWORD;
 const providerName=process.env.ORDER_PROVIDER_NAME;
 const providerToken=process.env.ORDER_PROVIDER_TOKEN;
+const cashAccountId=process.env.DINEX_TEST_CASH_ACCOUNT_ID;
+const bankAccountId=process.env.DINEX_TEST_BANK_ACCOUNT_ID;
 if(!username||!password)throw new Error('Set DINEX_TEST_USERNAME and DINEX_TEST_PASSWORD for the local API integration test.');
 if(!providerName||!providerToken)throw new Error('Set ORDER_PROVIDER_NAME and ORDER_PROVIDER_TOKEN for provider API integration checks.');
+if(!cashAccountId||!bankAccountId)throw new Error('Set isolated cash and bank account IDs for the API test.');
 const pool=new Pool({connectionString:process.env.DATABASE_URL});
 const ids={orders:[],customers:[],invoices:[],payments:[],creditNotes:[],users:[]};
 const check=(path,options={})=>fetch(`${baseUrl}${path}`,options);
@@ -109,16 +112,16 @@ try{
   assert.equal((await post(billingManager.cookie,`/api/orders/${orderOne.id}/invoice`,{taxRate:0})).status,200,'invoice retry returns existing record');
   const invoiceTwoResponse=await post(billingManager.cookie,`/api/orders/${orderTwo.id}/invoice`,{taxRate:0});assert.equal(invoiceTwoResponse.status,201);const invoiceTwo=(await read(invoiceTwoResponse)).invoice;ids.invoices.push(invoiceTwo.id);
 
-  const payOne={amount:50,method:'cash',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:50}]};
+  const payOne={accountId:cashAccountId,amount:50,method:'cash',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:50}]};
   const concurrentPayments=await Promise.all([post(operations.cookie,'/api/payments',payOne),post(operations.cookie,'/api/payments',payOne)]);
   const paymentBodies=await Promise.all(concurrentPayments.map(read));assert.deepEqual(concurrentPayments.map((response)=>response.status).sort(),[200,201]);
   assert.equal(paymentBodies[0].payment.id,paymentBodies[1].payment.id);ids.payments.push(paymentBodies[0].payment.id);
-  const secondPayment=await post(operations.cookie,'/api/payments',{amount:30,method:'upi',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:30}]});
+  const secondPayment=await post(operations.cookie,'/api/payments',{accountId:bankAccountId,amount:30,method:'upi',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:30}]});
   assert.equal(secondPayment.status,201);ids.payments.push((await read(secondPayment)).payment.id);
-  const splitPayment=await post(operations.cookie,'/api/payments',{amount:20,method:'bank',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:10},{invoiceId:invoiceTwo.id,amount:10}]});
+  const splitPayment=await post(operations.cookie,'/api/payments',{accountId:bankAccountId,amount:20,method:'bank',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:10},{invoiceId:invoiceTwo.id,amount:10}]});
   assert.equal(splitPayment.status,201);ids.payments.push((await read(splitPayment)).payment.id);
-  const missingAdvanceCustomer=await post(operations.cookie,'/api/payments',{amount:10,method:'cash',idempotencyKey:`advance-${randomUUID()}`});assert.equal(missingAdvanceCustomer.status,400);
-  const advanceResponse=await post(operations.cookie,'/api/payments',{customerId:customer.id,amount:70,method:'bank',idempotencyKey:`advance-${randomUUID()}`});assert.equal(advanceResponse.status,201);const advance=(await read(advanceResponse)).payment;ids.payments.push(advance.id);assert.equal(advance.unallocatedAmount,70);
+  const missingAdvanceCustomer=await post(operations.cookie,'/api/payments',{accountId:cashAccountId,amount:10,method:'cash',idempotencyKey:`advance-${randomUUID()}`});assert.equal(missingAdvanceCustomer.status,400);
+  const advanceResponse=await post(operations.cookie,'/api/payments',{accountId:bankAccountId,customerId:customer.id,amount:70,method:'bank',idempotencyKey:`advance-${randomUUID()}`});assert.equal(advanceResponse.status,201);const advance=(await read(advanceResponse)).payment;ids.payments.push(advance.id);assert.equal(advance.unallocatedAmount,70);
   const allocationA={idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:40}]};
   const allocationB={idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:40}]};
   const competingAllocations=await Promise.all([post(operations.cookie,`/api/payments/${advance.id}/allocations`,allocationA),post(operations.cookie,`/api/payments/${advance.id}/allocations`,allocationB)]);
@@ -129,7 +132,7 @@ try{
   const additionalAllocation=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,{idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:20}]});assert.equal(additionalAllocation.status,201);const partiallyAllocated=(await read(additionalAllocation)).payment;assert.equal(partiallyAllocated.unallocatedAmount,10);assert.equal(partiallyAllocated.allocations.find((item)=>item.invoiceId===invoiceOne.id).amount,60);
   const overAdvance=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,{idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:11}]});assert.equal(overAdvance.status,409);
   const crossCustomerAdvance=await post(operations.cookie,`/api/payments/${advance.id}/allocations`,{idempotencyKey:`allocation-${randomUUID()}`,allocations:[{invoiceId:invoiceTwo.id,amount:10}]});assert.equal(crossCustomerAdvance.status,409);
-  const overallocated=await post(operations.cookie,'/api/payments',{amount:161,method:'cash',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:161}]});assert.equal(overallocated.status,409);
+  const overallocated=await post(operations.cookie,'/api/payments',{accountId:cashAccountId,amount:161,method:'cash',idempotencyKey:`pay-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:161}]});assert.equal(overallocated.status,409);
   const sameKeyChanged=await post(operations.cookie,'/api/payments',{...payOne,amount:49,allocations:[{invoiceId:invoiceOne.id,amount:49}]});assert.equal(sameKeyChanged.status,409);
   const paymentList=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);
   const listedOne=paymentList.invoices.find((invoice)=>invoice.id===invoiceOne.id);assert.equal(listedOne.paid,150);assert.equal(listedOne.balance,50);
@@ -144,6 +147,32 @@ try{
   assert.equal(credit.status,201);const creditBody=await read(credit);ids.creditNotes.push(creditBody.creditNote.id);
   const afterCredit=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);assert.equal(afterCredit.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,80);
 
+  assert.equal((await check('/api/udhaar',{headers:{Cookie:restricted.cookie}})).status,403,'Udhaar requires customer payment view permission');
+  const udhaarBefore=await check(`/api/udhaar?customerId=${customer.id}`,{headers:{Cookie:operations.cookie}});assert.equal(udhaarBefore.status,200);
+  const udhaarBeforeBody=await read(udhaarBefore);const openInvoice=udhaarBeforeBody.invoices.find((invoice)=>invoice.id===invoiceOne.id);
+  assert.equal(openInvoice.balance,80);assert.equal(openInvoice.customerId,customer.id);assert.ok(openInvoice.reference);assert.ok(openInvoice.actorName);
+  assert.ok(udhaarBeforeBody.transactions.some((entry)=>entry.kind==='invoice'&&entry.direction==='debit'&&entry.sourceId===invoiceOne.id&&entry.actorName));
+  assert.ok(udhaarBeforeBody.transactions.some((entry)=>entry.kind==='credit-note'&&entry.direction==='credit'&&entry.actorName));
+  const collectionPayload={accountId:bankAccountId,customerId:customer.id,amount:25,method:'upi',reference:`counter-${randomUUID().slice(0,8)}`,note:'Counter collection for part of the open invoice',idempotencyKey:`udhaar-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:25}]};
+  const collectionResponse=await post(operations.cookie,'/api/udhaar',collectionPayload);const collectionBody=await read(collectionResponse);assert.equal(collectionResponse.status,201,collectionBody.error);
+  ids.payments.push(collectionBody.payment.id);
+  assert.equal(collectionBody.payment.amount,25);assert.equal(collectionBody.payment.customerId,customer.id);assert.ok(collectionBody.payment.created_at);assert.equal(collectionBody.payment.note,collectionPayload.note);
+  assert.equal((await post(operations.cookie,'/api/udhaar',collectionPayload)).status,200,'Udhaar collection retries are idempotent');
+  assert.equal((await post(operations.cookie,'/api/udhaar',{...collectionPayload,idempotencyKey:`udhaar-${randomUUID()}`,amount:81,allocations:[{invoiceId:invoiceOne.id,amount:81}]})).status,409,'collection cannot exceed invoice outstanding');
+  assert.equal((await post(operations.cookie,'/api/udhaar',{...collectionPayload,idempotencyKey:`udhaar-${randomUUID()}`,note:''})).status,400,'collection description is required');
+  assert.equal((await post(operations.cookie,'/api/udhaar',{...collectionPayload,idempotencyKey:`udhaar-${randomUUID()}`,amount:1,allocations:[{invoiceId:randomUUID(),amount:1}]})).status,404,'collection cannot target a missing invoice');
+  const udhaarAfter=await check(`/api/udhaar?customerId=${customer.id}`,{headers:{Cookie:operations.cookie}}).then(read);
+  assert.equal(udhaarAfter.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,55,'ledger balance derives from saved allocation');
+  const collectionTransaction=udhaarAfter.transactions.find((entry)=>entry.sourceId===collectionBody.payment.id&&entry.kind==='collection');
+  assert.equal(collectionTransaction.direction,'credit');assert.equal(collectionTransaction.amount,25);assert.equal(collectionTransaction.reference,collectionPayload.reference);assert.ok(collectionTransaction.actorName);
+  const completeUdhaar=await check('/api/udhaar',{headers:{Cookie:operations.cookie}}).then(read);
+  assert.equal(completeUdhaar.invoiceHasMore,false);
+  assert.equal(completeUdhaar.summary.outstanding,completeUdhaar.invoices.reduce((sum,invoice)=>sum+invoice.balance,0),'summary and invoice balances come from the same ledger snapshot');
+  assert.equal((await post(operations.cookie,`/api/payments/${collectionBody.payment.id}/reversal`,{reason:'Collection entered against wrong invoice'})).status,201);
+  const udhaarAfterReversal=await check(`/api/udhaar?customerId=${customer.id}`,{headers:{Cookie:operations.cookie}}).then(read);
+  assert.equal(udhaarAfterReversal.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,80);
+  assert.ok(udhaarAfterReversal.transactions.some((entry)=>entry.kind==='reversal'&&entry.sourceId&&entry.direction==='debit'&&entry.actorName));
+
   const cancelOrder=await createOrder(operations.cookie,customer.id,'Order to cancel',75);
   const noReason=await check(`/api/orders/${cancelOrder.id}/status`,{method:'PATCH',headers:staffHeaders(operations.cookie),body:JSON.stringify({status:'Cancelled',reason:'bad'})});assert.equal(noReason.status,400);
   const cancelled=await check(`/api/orders/${cancelOrder.id}/status`,{method:'PATCH',headers:staffHeaders(operations.cookie),body:JSON.stringify({status:'Cancelled',reason:'Customer called to cancel'})});assert.equal(cancelled.status,200);assert.equal((await read(cancelled)).order.status,'Cancelled');
@@ -154,8 +183,10 @@ try{
   const report=await check('/api/reports/individual-orders',{headers:{Cookie:operations.cookie}});assert.equal(report.status,200);const bySource=(await read(report)).bySource;
   assert.ok(bySource.some((row)=>row.source==='staff'&&row.payments_allocated>=40&&row.credited>=20));
   assert.ok(bySource.some((row)=>row.source==='provider'&&row.order_count>=1));
-  for(const route of ['/hospitals','/billing'])assert.equal((await check(route)).status,200,`${route} hospital-facing page still responds`);
-  console.log('Order and finance API checks passed: permissions, customer duplicate prompts, correction/cancellation audit, configured provider and concurrent retries, explicit invoices, payment advances/allocations/reversals, credit notes and hospital page compatibility.');
+  assert.equal((await check('/hospitals')).status,200,'hospital operations page responds');
+  assert.equal((await check('/billing')).status,200,'hospital billing page still responds');
+  assert.equal((await check('/udhaar',{headers:{Cookie:operations.cookie}})).status,200,'Udhaar screen responds for an authenticated staff session');
+  console.log('Order and finance API checks passed: permissions, customer duplicate prompts, correction/cancellation audit, configured provider and concurrent retries, explicit invoices, payment advances/allocations/reversals, credit notes, Udhaar screen and ledger workflow.');
 }finally{
   if(ids.creditNotes.length)await pool.query('DELETE FROM dinex_individual_invoice_credit_notes WHERE id=ANY($1::uuid[])',[ids.creditNotes]);
   if(ids.payments.length){await pool.query('DELETE FROM dinex_individual_payment_reversals WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payment_allocations WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payment_allocation_batches WHERE payment_id=ANY($1::uuid[])',[ids.payments]);await pool.query('DELETE FROM dinex_individual_payments WHERE id=ANY($1::uuid[])',[ids.payments]);}

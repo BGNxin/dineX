@@ -12,7 +12,7 @@ const next:Record<string,{status:string;label:string}[]>={New:[{status:'Rejected
 async function responseJson(response:Response){const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.error||'The request could not be completed.');return body;}
 
 export function IndividualKitchenQueue(){
-  const {store,sessionUser}=useStore();const [orders,setOrders]=useState<QueueOrder[]>([]);const [error,setError]=useState('');const [busy,setBusy]=useState('');const [hasMore,setHasMore]=useState(false);const [offset,setOffset]=useState(0);
+  const {sessionUser}=useStore();const [orders,setOrders]=useState<QueueOrder[]>([]);const [error,setError]=useState('');const [busy,setBusy]=useState('');const [hasMore,setHasMore]=useState(false);const [offset,setOffset]=useState(0);
   const canChangeStatus=(status:string)=>hasUserPermission(sessionUser,['Preparing','Ready','Dispatched','Delivered'].includes(status)?'kitchen.update':'orders.update');
   const refresh=useCallback(async(nextOffset=0,append=false)=>{const data=await fetch(`/api/orders?activeOnly=true&offset=${nextOffset}`,{cache:'no-store'}).then(responseJson);setOrders((current)=>append?[...current,...data.orders]:data.orders);setHasMore(data.hasMore);setOffset(data.nextOffset);},[]);
   useEffect(()=>{void refresh().catch((e)=>setError(e.message));},[refresh]);

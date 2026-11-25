@@ -15,7 +15,8 @@
     "db:provision": "node --env-file=.env.local scripts/provision-db.mjs",
     "db:migrate": "node --env-file=.env.local scripts/db-migrate.mjs",
     "db:seed": "node --env-file=.env.local scripts/db-seed.mjs",
-    "db:seed:demo": "node --env-file-if-exists=.env.local scripts/db-seed-demo.mjs"
+    "db:seed:demo": "node --env-file-if-exists=.env.local scripts/db-seed-demo.mjs",
+    "db:clean:demo": "node --env-file-if-exists=.env.local scripts/db-clean-demo.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.70.0",

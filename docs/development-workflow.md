@@ -38,7 +38,7 @@ flowchart TD
 
 ### 0. Baseline and shell
 
-Inspect the existing app/docs and keep useful product language or patterns, while avoiding a single-file expansion. Sahil's Next.js project has been extracted to the repository root: `app/` routes, `components/`, `lib/`, and root Next.js configs. The older `index.html` + `app.js` demo remains as legacy reference. The imported Next.js state provider currently persists demo records in browser `localStorage`; replace/encapsulate it behind an explicit mock service adapter before adding module behavior. Do not treat this browser state as backend persistence.
+Inspect the existing app/docs and keep useful product language or patterns, while avoiding a single-file expansion. Sahil's Next.js project has been extracted to the repository root: `app/` routes, `components/`, `lib/`, and root Next.js configs. The older `index.html` + `app.js` demo remains as legacy reference. The current `lib/store.tsx` provides authenticated-session state only; supported operational pages call PostgreSQL-backed Route Handlers. Do not reintroduce browser-local persistence for operational records or hide a failed API behind mock data. If a module has no backend workflow, clearly identify it as unavailable and document its remaining API needs.
 
 Keep the existing root folders as the start of a modular structure and organize feature-specific UI and data access without duplicating shell components. If the imported screen layout needs refactoring, use a structure such as:
 
@@ -105,7 +105,7 @@ No frontend view should depend on backend table names. Aditi should implement th
 
 ## Backend phase: Aditi
 
-After frontend acceptance and handoff, Aditi implements backend modules in compatible dependency order. Suggested sequence: staff auth → minimal operational customer lookup and shared individual order intake (staff and provider adapters) → menu reference and schedules → hospital service orders/revisions → shared kitchen fulfillment → billing → payments/party ledgers → suppliers/procurement/receiving → inventory movements → expenses/reports/settings. Third-party online-ordering integration is contract-dependent; normalized provider intake must reuse the individual order domain logic. Hospital orders remain a distinct model/workflow. API, database and infrastructure belong to the backend phase when explicitly requested; unrelated frontend demo modules remain mock-backed until migrated.
+The current branch already implements and integrates a subset of backend workflows; see the [current architecture](architecture.md) and [module status](modules/README.md) before starting a module. Continue remaining work module-by-module, preserving the accepted backend/frontend contracts. Third-party online-ordering integration is contract-dependent; normalized provider intake must reuse the individual order domain logic. Hospital orders remain a distinct model/workflow. API, database and infrastructure changes require an explicit request; do not assume every visible page has a backend just because a nearby route exists.
 
 Backend acceptance for each module:
 

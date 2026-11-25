@@ -31,7 +31,7 @@ Invoice state is independent (`issued`) and an invoice records the amount owed. 
 
 ## Dependencies and persistence
 
-Depends on staff sessions and grants, canonical dish/menu data, minimal operational customer lookup, shared kitchen queue, billing and reports. New individual orders use PostgreSQL tables and are not written into `lib/store.tsx` localStorage. Existing sample `store.orders` are not migrated. Hospital billing is now a separate PostgreSQL-backed workflow described in [hospital-billing.md](hospital-billing.md); the broader hospital master/order screen remains legacy demo state. No provider account, customer login or general CRM is introduced.
+Depends on staff sessions and grants, canonical dish/menu data, minimal operational customer lookup, shared kitchen queue, billing and reports. Individual orders use PostgreSQL tables and are not written into browser storage. Legacy fixture rows from the former UI store were not migrated; the orders and kitchen screens no longer display them. Hospital billing is a separate PostgreSQL-backed workflow described in [hospital-billing.md](hospital-billing.md); hospital operations are described in [hospital-operations.md](hospital-operations.md). No provider account, customer login or general CRM is introduced.
 
 ## Print/export
 
@@ -53,7 +53,7 @@ Order detail should be printable with source, customer display, service date/slo
 
 ## Mock behavior and limitations
 
-This module uses PostgreSQL-backed Route Handlers, distinct from browser-local mock individual orders currently shown elsewhere. Existing sample `store.orders` are not migrated. The idempotent schema migration backfills legacy individual invoice `amount_paid` values to payment/allocation records; legacy columns remain for compatibility but are no longer read as balances. Customer advances and later allocations are supported by the individual-order API; supplier advances remain unsupported. Provider intake remains a normalized contract until provider mapping/signature and settlement behavior are agreed; no live provider integration is claimed. The shared kitchen queue has no centre assignment or split routing; both are deferred. Printing/export is not implemented.
+This module uses PostgreSQL-backed Route Handlers. The idempotent schema migration backfills legacy individual invoice `amount_paid` values to payment/allocation records; legacy columns remain for compatibility but are no longer read as balances. Customer advances and later allocations are supported by the individual-order API; supplier advances remain unsupported. Provider intake remains a normalized contract until provider mapping/signature and settlement behavior are agreed; no live provider integration is claimed. The shared kitchen queue has no centre assignment or split routing; both are deferred. Printing/export is not implemented.
 
 ## Decisions pending confirmation
 

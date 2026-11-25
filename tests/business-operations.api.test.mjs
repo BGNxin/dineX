@@ -90,7 +90,7 @@ async function main() {
   }
   async function post(cookie, path, body) { return request(path, { method: 'POST', cookie, body }); }
 
-  async function runIndividualOrderSmoke(username, password) {
+  async function runIndividualOrderSmoke(username, password, cashAccountId, bankAccountId) {
     await new Promise((resolveRun, rejectRun) => {
       const child = spawn(process.execPath, ['--env-file-if-exists=.env.local', 'tests/individual-order-api-smoke.mjs'], {
         cwd: process.cwd(),
@@ -100,6 +100,8 @@ async function main() {
           DINEX_TEST_BASE_URL: 'http://127.0.0.1:3011',
           DINEX_TEST_USERNAME: username,
           DINEX_TEST_PASSWORD: password,
+          DINEX_TEST_CASH_ACCOUNT_ID: cashAccountId,
+          DINEX_TEST_BANK_ACCOUNT_ID: bankAccountId,
         },
         stdio: 'inherit',
       });
@@ -109,6 +111,15 @@ async function main() {
   }
 
   const ownerCookie = await login(ownerName, ownerPassword);
+  const noSession = await request('/api/auth/me');
+  assert.equal(noSession.status, 401);
+  assert.equal((await readJson(noSession)).sessionEnded, false, 'a logged-out visitor is not told their session ended');
+  const invalidSession = await request('/api/auth/me', { cookie: 'dinex_session=invalid-test-token' });
+  assert.equal(invalidSession.status, 401);
+  assert.equal((await readJson(invalidSession)).sessionEnded, true, 'an invalidated cookie is distinguished from no session');
+  const activeSession = await request('/api/auth/me', { cookie: ownerCookie });
+  assert.equal(activeSession.status, 200);
+  assert.equal((await readJson(activeSession)).user.username, ownerName);
   const secondOwnerCookie = await login(secondOwnerName, secondOwnerPassword);
   const managerCookie = await login(managerName, managerPassword);
   const [deactivateFirst, deactivateSecond] = await Promise.all([
@@ -126,6 +137,24 @@ async function main() {
   } finally { activeOwner.release(); }
   const survivingOwnerCookie = activeOwnerUsername === ownerName ? ownerCookie : secondOwnerCookie;
   const survivingOwnerId = activeOwnerUsername === ownerName ? actorId : secondOwnerId;
+  const operationOwnerSession = await request('/api/auth/me', { cookie: survivingOwnerCookie });
+  assert.equal(operationOwnerSession.status, 200, 'the surviving Super Admin must retain an authenticated session');
+  assert.equal((await readJson(operationOwnerSession)).user.role, 'superadmin', 'the selected operation actor must still be Super Admin');
+  const profileDenied = await request('/api/business-profile', { cookie: managerCookie });
+  assert.equal(profileDenied.status, 403, 'business profile reads require settings.view');
+  const profileResponse = await request('/api/business-profile', { cookie: survivingOwnerCookie });
+  assert.equal(profileResponse.status, 200);
+  assert.equal((await readJson(profileResponse)).profile.businessName, 'DINEX');
+  const profileUpdated = await request('/api/business-profile', { method: 'PATCH', cookie: survivingOwnerCookie, body: { businessName: 'E2E Local Canteen' } });
+  assert.equal(profileUpdated.status, 200);
+  assert.equal((await readJson(profileUpdated)).profile.businessName, 'E2E Local Canteen');
+  assert.equal((await request('/api/business-profile', { method: 'PATCH', cookie: managerCookie, body: { businessName: 'Unauthorized edit' } })).status, 403);
+  const emptyOverview = await request('/api/reports/overview', { cookie: survivingOwnerCookie });
+  assert.equal(emptyOverview.status, 200);
+  const emptyOverviewBody = await readJson(emptyOverview);
+  assert.equal(emptyOverviewBody.hospitalOperations.orders, 0, 'empty database overview starts without fixture records');
+  assert.equal(emptyOverviewBody.billing.hospitals.invoices, 0);
+  assert.equal(emptyOverviewBody.procurement.purchases, 0);
   assert.equal((await request(`/api/users/${survivingOwnerId}`, { method: 'PATCH', cookie: survivingOwnerCookie, body: { active: false } })).status, 400, 'self-deactivation remains rejected');
   assert.equal((await request(`/api/users/${survivingOwnerId}`, { method: 'PATCH', cookie: survivingOwnerCookie, body: { role: 'admin' } })).status, 400, 'self-demotion remains rejected');
   assert.equal((await request(`/api/users/${survivingOwnerId}`, { method: 'DELETE', cookie: survivingOwnerCookie })).status, 400, 'self-deletion remains rejected');
@@ -136,14 +165,61 @@ async function main() {
     assert.equal(count.rows[0].count, 1, 'rejected self-targeted changes preserve the final active owner');
   } finally { verifyLastOwner.release(); }
   const ownerCookieForOperations = survivingOwnerCookie;
-  await runIndividualOrderSmoke(activeOwnerUsername, activeOwnerUsername === ownerName ? ownerPassword : secondOwnerPassword);
+  assert.equal((await post(managerCookie, '/api/cashbook/accounts', { name: 'Denied account', accountType: 'cash', openingDate: '2026-11-12' })).status, 403, 'account creation enforces cashbook.create');
+  const cashAccountResponse = await post(ownerCookieForOperations, '/api/cashbook/accounts', { name: `E2E Cash ${randomUUID().slice(0,6)}`, accountType: 'cash', openingBalance: 10000, openingDirection: 'in', openingDate: '2026-11-12' });
+  const cashAccountBody = await readJson(cashAccountResponse);
+  assert.equal(cashAccountResponse.status, 201, cashAccountBody.error);
+  const cashAccount = cashAccountBody.account;
+  const bankAccountResponse = await post(ownerCookieForOperations, '/api/cashbook/accounts', { name: `E2E Bank ${randomUUID().slice(0,6)}`, accountType: 'bank', bankName: 'Test Bank', accountSuffix: '1234', openingBalance: 20000, openingDirection: 'in', openingDate: '2026-11-12' });
+  const bankAccountBody = await readJson(bankAccountResponse);
+  assert.equal(bankAccountResponse.status, 201, bankAccountBody.error);
+  const bankAccount = bankAccountBody.account;
+  assert.equal((await request(`/api/cashbook/accounts/${cashAccount.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { openingBalance: 1 } })).status, 409, 'opening balance cannot be silently changed');
+  assert.equal((await request(`/api/cashbook/accounts/${cashAccount.id}`, { cookie: ownerCookieForOperations })).status, 200, 'account audit history is available');
+  assert.equal((await request(`/api/cashbook/accounts/${bankAccount.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { accountSuffix: 'invalid' } })).status, 400, 'invalid account edits are rejected and rolled back');
+  assert.equal((await request(`/api/cashbook/accounts/${bankAccount.id}`, { cookie: ownerCookieForOperations })).status, 200, 'account endpoint remains usable after validation failure');
+  assert.equal((await post(ownerCookieForOperations, '/api/cashbook/accounts', { name: cashAccount.name.toLowerCase(), accountType: 'cash', openingBalance: 0, openingDate: '2026-11-12' })).status, 409, 'normalized duplicate account names are rejected');
+  assert.equal((await post(ownerCookieForOperations, '/api/cashbook', { direction: 'in', accountId: bankAccount.id, category: 'Bad cash', amount: 1, method: 'cash', occurredOn: '2026-11-12', note: 'Wrong account method', idempotencyKey: `cashbook-${randomUUID()}` })).status, 400, 'cash payments must map to a cash account');
+  const transferPayload = { fromAccountId: cashAccount.id, toAccountId: bankAccount.id, transferType: 'deposit', amount: 250, occurredOn: '2026-11-12', description: 'E2E cash deposit', reference: 'E2E-DEP-1', idempotencyKey: `transfer-${randomUUID()}` };
+  const deposit = await post(ownerCookieForOperations, '/api/cashbook/transfers', transferPayload);
+  const depositBody = await readJson(deposit);
+  assert.equal(deposit.status, 201, depositBody.error);
+  assert.equal((await post(ownerCookieForOperations, '/api/cashbook/transfers', transferPayload)).status, 200, 'transfer retry is idempotent');
+  const depositId = depositBody.transferId;
+  let accountLedger = await readJson(await request('/api/cashbook/accounts', { cookie: ownerCookieForOperations }));
+  assert.equal(accountLedger.accounts.find((item) => item.id === cashAccount.id).balance, 9750);
+  assert.equal(accountLedger.accounts.find((item) => item.id === bankAccount.id).balance, 20250);
+  assert.equal((await post(ownerCookieForOperations, '/api/cashbook/transfers', { ...transferPayload, idempotencyKey: `transfer-${randomUUID()}`, toAccountId: cashAccount.id })).status, 400, 'an account cannot transfer to itself');
+  const dailyClose = await readJson(await request('/api/cashbook/closing?date=2026-11-12', { cookie: ownerCookieForOperations }));
+  assert.equal(dailyClose.accounts.find((item) => item.id === cashAccount.id).closingBalance, 9750);
+  assert.equal(dailyClose.reconciled, false, 'daily close is a calculated balance, not a locked bank reconciliation');
+  assert.equal((await post(managerCookie, `/api/cashbook/transfers/${depositId}/reversal`, { reason: 'Unauthorized transfer reversal' })).status, 403);
+  assert.equal((await post(ownerCookieForOperations, `/api/cashbook/transfers/${depositId}/reversal`, { reason: 'Correct test cash deposit' })).status, 200);
+  accountLedger = await readJson(await request('/api/cashbook/accounts', { cookie: ownerCookieForOperations }));
+  assert.equal(accountLedger.accounts.find((item) => item.id === cashAccount.id).balance, 10000, 'transfer reversal restores source balance');
+  assert.equal(accountLedger.accounts.find((item) => item.id === bankAccount.id).balance, 20000, 'transfer reversal restores destination balance');
+  await runIndividualOrderSmoke(activeOwnerUsername, activeOwnerUsername === ownerName ? ownerPassword : secondOwnerPassword, cashAccount.id, bankAccount.id);
   assert.equal((await request('/api/hospitals', { cookie: managerCookie })).status, 403, 'ungranted manager cannot read hospital records');
+  assert.equal((await request('/canteen', { cookie: ownerCookieForOperations })).status, 200, 'the canteen operations page is available to authorized staff');
 
   const hospitalResponse = await post(ownerCookieForOperations, '/api/hospitals', { name: `API Hospital ${randomUUID().slice(0, 6)}`, contact: 'Unit 4', location: 'Pune' });
   assert.equal(hospitalResponse.status, 201);
   const hospital = (await readJson(hospitalResponse)).hospital;
   assert.ok(hospital.id);
   assert.equal((await request(`/api/hospitals/${hospital.id}`, { cookie: ownerCookieForOperations })).status, 200);
+  const hospitalUpdated = await request(`/api/hospitals/${hospital.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { contact: 'Unit 5' } });
+  assert.equal(hospitalUpdated.status, 200);
+  assert.equal((await readJson(hospitalUpdated)).hospital.contact, 'Unit 5');
+  const secondaryHospitalResponse = await post(ownerCookieForOperations, '/api/hospitals', { name: `Inactive Hospital ${randomUUID().slice(0, 6)}` });
+  const secondaryHospital = (await readJson(secondaryHospitalResponse)).hospital;
+  assert.equal(secondaryHospitalResponse.status, 201);
+  assert.equal((await request(`/api/hospitals/${secondaryHospital.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { active: false } })).status, 200);
+  const inactiveList = await request('/api/hospitals?includeInactive=true', { cookie: ownerCookieForOperations });
+  assert.ok((await readJson(inactiveList)).hospitals.some((item) => item.id === secondaryHospital.id && item.active === false));
+  const inactiveHospitalOrder = await post(ownerCookieForOperations, '/api/hospital-orders', { hospitalId: secondaryHospital.id, serviceDate: '2026-11-12', mealSlot: 'lunch', lines: [{ description: 'Inactive hospital meal', requestedQuantity: 1 }] });
+  assert.equal(inactiveHospitalOrder.status, 404, 'inactive hospitals cannot receive new orders');
+  assert.equal((await request(`/api/hospitals/${secondaryHospital.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { active: true } })).status, 200);
+  assert.equal((await request(`/api/hospitals/${hospital.id}`, { method: 'PATCH', cookie: managerCookie, body: { active: false } })).status, 403, 'ungranted manager cannot change hospital status');
 
   const dishResponse = await post(ownerCookieForOperations, '/api/dishes', { name: `API Thursday Meal ${randomUUID().slice(0, 6)}`, category: 'Lunch', unitRate: 75 });
   assert.equal(dishResponse.status, 201);
@@ -157,24 +233,144 @@ async function main() {
   const csvRepeat = await post(ownerCookieForOperations, '/api/dishes/import', { csv: 'name,local_name,category,unit_rate\nDemo poha,पोहे,Breakfast,42.50' });
   const csvRepeatBody = await readJson(csvRepeat);
   assert.equal(csvRepeat.status, 200); assert.equal(csvRepeatBody.count, 1); assert.equal(csvRepeatBody.dishes[0].id, csvCommitBody.dishes[0].id, 'normalized duplicate names update the same dish ID');
-  const menuResponse = await post(ownerCookieForOperations, '/api/menu/weekly', { weekStart: '2026-11-09', items: [{ weekday: 4, mealSlot: 'lunch', dishId: dish.id, available: true }] });
+  const menuResponse = await post(ownerCookieForOperations, '/api/menu/weekly', { weekStart: '2026-11-09', items: [{ weekday: 4, mealSlot: 'lunch', dishId: dish.id, available: true, isSpecial: true }] });
   assert.equal(menuResponse.status, 201);
   const menu = (await readJson(menuResponse)).schedule;
+  assert.equal(menu.items[0].isSpecial, true);
   assert.equal((await post(ownerCookieForOperations, `/api/menu/weekly/${menu.id}/publish`, {})).status, 200);
   const staffMenu = await request('/api/menu/weekly?weekStart=2026-11-09', { cookie: ownerCookieForOperations });
-  assert.equal((await readJson(staffMenu)).schedules[0].items[0].dishId, dish.id);
+  const staffMenuBody = await readJson(staffMenu);
+  assert.equal(staffMenuBody.schedules[0].items[0].dishId, dish.id);
+  assert.equal(staffMenuBody.schedules[0].items[0].isSpecial, true);
   const publicMenu = await request('/api/menu/public?date=2026-11-12');
   assert.equal(publicMenu.status, 200);
-  assert.equal((await readJson(publicMenu)).menu[0].dishId, dish.id);
+  const publicMenuBody = await readJson(publicMenu);
+  assert.equal(publicMenuBody.menu[0].dishId, dish.id);
+  assert.equal(publicMenuBody.menu[0].isSpecial, true);
+  const duplicateDailySpecial = await post(ownerCookieForOperations, '/api/menu/weekly', { weekStart: '2026-11-09', items: [
+    { weekday: 5, mealSlot: 'breakfast', dishId: dish.id, isSpecial: true },
+    { weekday: 5, mealSlot: 'lunch', dishId: dish.id, isSpecial: true },
+  ] });
+  assert.equal(duplicateDailySpecial.status, 400, 'only one dish may be designated special for a weekday');
 
   const hospitalOrderResponse = await post(ownerCookieForOperations, '/api/hospital-orders', { hospitalId: hospital.id, serviceDate: '2026-11-12', mealSlot: 'lunch', lines: [{ dishId: dish.id, description: dish.name, requestedQuantity: 30 }] });
   assert.equal(hospitalOrderResponse.status, 201);
-  const hospitalOrder = (await readJson(hospitalOrderResponse)).order;
+  const duplicateHospitalOrder = await post(ownerCookieForOperations, '/api/hospital-orders', { hospitalId: hospital.id, serviceDate: '2026-11-12', mealSlot: 'lunch', lines: [{ description: 'Duplicate', requestedQuantity: 1 }] });
+  assert.equal(duplicateHospitalOrder.status, 409, 'one hospital order per date and slot is enforced');
+  let hospitalOrder = (await readJson(hospitalOrderResponse)).order;
   assert.equal(hospitalOrder.status, 'draft');
+  assert.equal(hospitalOrder.lines[0].fulfilledQuantity, null);
+  assert.equal((await post(managerCookie, '/api/hospital-orders', { hospitalId: hospital.id, serviceDate: '2026-11-12', mealSlot: 'tea', lines: [{ description: 'Denied line', requestedQuantity: 1 }] })).status, 403, 'ungranted manager cannot create hospital orders');
+  assert.equal((await request(`/api/hospital-orders/${hospitalOrder.id}/quantities`, { method: 'PATCH', cookie: managerCookie, body: { reason: 'Unauthorized correction', lines: [{ lineId: hospitalOrder.lines[0].id, requestedQuantity: 30, confirmedQuantity: 25 }] } })).status, 403, 'ungranted manager cannot correct quantities');
+  assert.equal((await post(managerCookie, `/api/hospital-orders/${hospitalOrder.id}/fulfill`, { reason: 'Unauthorized fulfillment', lines: [{ lineId: hospitalOrder.lines[0].id, fulfilledQuantity: 20 }] })).status, 403, 'ungranted manager cannot record fulfillment');
+  assert.equal((await post(managerCookie, `/api/hospital-orders/${hospitalOrder.id}/cancel`, { reason: 'Unauthorized cancellation' })).status, 403, 'ungranted manager cannot cancel orders');
+  const draftCorrection = await request(`/api/hospital-orders/${hospitalOrder.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { reason: 'Correct original request', note: 'Ward count revised', lines: [{ dishId: dish.id, description: dish.name, requestedQuantity: 32 }] } });
+  assert.equal(draftCorrection.status, 200);
+  hospitalOrder = (await readJson(draftCorrection)).order;
+  assert.equal(hospitalOrder.lines[0].requestedQuantity, 32);
   const confirmation = await post(ownerCookieForOperations, `/api/hospital-orders/${hospitalOrder.id}/confirm`, { reason: 'Daily meal count confirmed', lines: [{ lineId: hospitalOrder.lines[0].id, confirmedQuantity: 25 }] });
   const confirmationBody = await readJson(confirmation);
   assert.equal(confirmation.status, 200, confirmationBody.error);
   assert.equal(confirmationBody.order.lines[0].confirmedQuantity, 25);
+  const quantityCorrection = await request(`/api/hospital-orders/${hospitalOrder.id}/quantities`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { reason: 'Ward called with final count', lines: [{ lineId: hospitalOrder.lines[0].id, requestedQuantity: 31, confirmedQuantity: 24 }] } });
+  const quantityCorrectionBody = await readJson(quantityCorrection);
+  assert.equal(quantityCorrection.status, 200, quantityCorrectionBody.error);
+  const correctedOrder = quantityCorrectionBody.order;
+  assert.equal(correctedOrder.lines[0].requestedQuantity, 31);
+  assert.equal(correctedOrder.lines[0].confirmedQuantity, 24);
+  const fulfilment = await post(ownerCookieForOperations, `/api/hospital-orders/${hospitalOrder.id}/fulfill`, { reason: 'Ward delivery count recorded', lines: [{ lineId: hospitalOrder.lines[0].id, fulfilledQuantity: 21 }] });
+  const fulfilledOrder = (await readJson(fulfilment)).order;
+  assert.equal(fulfilment.status, 200);
+  assert.equal(fulfilledOrder.status, 'fulfilled');
+  assert.equal(fulfilledOrder.lines[0].requestedQuantity, 31);
+  assert.equal(fulfilledOrder.lines[0].confirmedQuantity, 24);
+  assert.equal(fulfilledOrder.lines[0].fulfilledQuantity, 21);
+  assert.equal((await post(ownerCookieForOperations, `/api/hospital-orders/${hospitalOrder.id}/cancel`, { reason: 'Already fulfilled order' })).status, 409, 'fulfilled orders cannot be cancelled');
+  assert.equal((await request(`/api/hospital-orders/${hospitalOrder.id}/quantities`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { reason: 'Too late to change', lines: [{ lineId: hospitalOrder.lines[0].id, requestedQuantity: 30, confirmedQuantity: 20 }] } })).status, 409, 'fulfilled quantities cannot be silently rewritten');
+  const eligibleOrders = await request(`/api/hospital-orders?hospitalId=${hospital.id}&status=eligible`, { cookie: ownerCookieForOperations });
+  assert.ok((await readJson(eligibleOrders)).orders.some((order) => order.id === hospitalOrder.id), 'fulfilled orders remain eligible for explicit manual billing');
+
+  assert.equal((await request('/api/kitchen/centres', { cookie: managerCookie })).status, 403, 'kitchen reads require their explicit permission');
+  assert.equal((await post(managerCookie, '/api/kitchen/centres', { name: 'Denied centre' })).status, 403, 'kitchen configuration is authorized server-side');
+  const centreAResponse = await post(ownerCookieForOperations, '/api/kitchen/centres', { name: 'E2E North Kitchen' });
+  const centreA = (await readJson(centreAResponse)).centre;
+  assert.equal(centreAResponse.status, 201);
+  const centreBResponse = await post(ownerCookieForOperations, '/api/kitchen/centres', { name: 'E2E South Kitchen' });
+  const centreB = (await readJson(centreBResponse)).centre;
+  assert.equal(centreBResponse.status, 201);
+  assert.equal((await post(ownerCookieForOperations, '/api/kitchen/centres', { name: 'e2e north kitchen' })).status, 409, 'normalized centre names are unique');
+  const kitchenOrderResponse = await post(ownerCookieForOperations, '/api/hospital-orders', { hospitalId: hospital.id, serviceDate: '2026-11-13', mealSlot: 'lunch', lines: [{ description: 'Kitchen flow meal', requestedQuantity: 20 }] });
+  const kitchenOrder = (await readJson(kitchenOrderResponse)).order;
+  assert.equal(kitchenOrderResponse.status, 201);
+  const kitchenConfirmed = await post(ownerCookieForOperations, `/api/hospital-orders/${kitchenOrder.id}/confirm`, { reason: 'Kitchen quantity confirmed', lines: [{ lineId: kitchenOrder.lines[0].id, confirmedQuantity: 20 }] });
+  assert.equal(kitchenConfirmed.status, 200);
+  assert.equal((await request(`/api/kitchen/hospital-orders?serviceDate=2026-11-13`, { cookie: managerCookie })).status, 403);
+  const assignmentPayload = { reason: 'Split meal production across centres', lines: [{ lineId: kitchenOrder.lines[0].id, centres: [{ centreId: centreA.id, quantity: 8 }, { centreId: centreB.id, quantity: 12 }] }] };
+  assert.equal((await request(`/api/kitchen/hospital-orders/${kitchenOrder.id}/assignments`, { method: 'PUT', cookie: ownerCookieForOperations, body: { ...assignmentPayload, lines: [{ ...assignmentPayload.lines[0], centres: [{ centreId: centreA.id, quantity: 8 }, { centreId: centreB.id, quantity: 11 }] }] } })).status, 400, 'split assignments must equal the confirmed line quantity');
+  assert.equal((await request(`/api/kitchen/hospital-orders/${kitchenOrder.id}/assignments`, { method: 'PUT', cookie: ownerCookieForOperations, body: assignmentPayload })).status, 200);
+  assert.equal((await request(`/api/kitchen/hospital-orders/${kitchenOrder.id}/assignments`, { method: 'PUT', cookie: ownerCookieForOperations, body: assignmentPayload })).status, 200, 'retries with identical assignments are safe');
+  const kitchenBoardBefore = await readJson(await request('/api/kitchen/hospital-orders?serviceDate=2026-11-13', { cookie: ownerCookieForOperations }));
+  const savedKitchenOrder = kitchenBoardBefore.orders.find((order) => order.id === kitchenOrder.id);
+  assert.equal(savedKitchenOrder.lines[0].allocations.length, 2);
+  assert.equal(savedKitchenOrder.lines[0].allocations.reduce((sum, item) => sum + item.assignedQuantity, 0), 20);
+  const allocationA = savedKitchenOrder.lines[0].allocations.find((item) => item.centreId === centreA.id);
+  const allocationB = savedKitchenOrder.lines[0].allocations.find((item) => item.centreId === centreB.id);
+  assert.ok(allocationA && allocationB);
+  assert.equal((await request(`/api/kitchen/allocations/${allocationA.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'dispatched', quantity: 8, reason: 'Must prepare first' } })).status, 409);
+  assert.equal((await request(`/api/kitchen/allocations/${allocationA.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'prepared', quantity: 9, reason: 'Exceeds assignment' } })).status, 400);
+  assert.equal((await post(ownerCookieForOperations, `/api/hospital-orders/${kitchenOrder.id}/fulfill`, { reason: 'Must use kitchen acceptance', lines: [{ lineId: kitchenOrder.lines[0].id, fulfilledQuantity: 20 }] })).status, 409);
+  for (const [allocation, quantity] of [[allocationA, 8], [allocationB, 12]]) {
+    assert.equal((await request(`/api/kitchen/allocations/${allocation.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'prepared', quantity, reason: 'Preparation quantity checked' } })).status, 200);
+  }
+  const changedSplit = { ...assignmentPayload, lines: [{ ...assignmentPayload.lines[0], centres: [{ centreId: centreA.id, quantity: 7 }, { centreId: centreB.id, quantity: 13 }] }] };
+  assert.equal((await request(`/api/kitchen/hospital-orders/${kitchenOrder.id}/assignments`, { method: 'PUT', cookie: ownerCookieForOperations, body: changedSplit })).status, 409, 'assignments lock after preparation starts');
+  assert.equal((await post(ownerCookieForOperations, `/api/hospital-orders/${kitchenOrder.id}/cancel`, { reason: 'Cancellation after preparation started' })).status, 409, 'orders cannot be cancelled after kitchen work starts');
+  assert.equal((await request(`/api/kitchen/allocations/${allocationA.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'dispatched', quantity: 8, reason: 'Dispatched from north kitchen' } })).status, 200);
+  assert.equal((await request(`/api/kitchen/allocations/${allocationB.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'dispatched', quantity: 10, reason: 'Dispatched from south kitchen' } })).status, 200);
+  assert.equal((await request(`/api/kitchen/allocations/${allocationA.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'accepted', quantity: 7, reason: 'Seven meals accepted' } })).status, 200);
+  const finalAcceptance = await request(`/api/kitchen/allocations/${allocationB.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { stage: 'accepted', quantity: 9, reason: 'Nine meals accepted' } });
+  const finalAcceptanceBody = await readJson(finalAcceptance);
+  assert.equal(finalAcceptance.status, 200);
+  assert.equal(finalAcceptanceBody.orderStatus, 'fulfilled');
+  const kitchenDetail = await readJson(await request(`/api/hospital-orders/${kitchenOrder.id}`, { cookie: ownerCookieForOperations }));
+  assert.equal(kitchenDetail.order.status, 'fulfilled');
+  assert.equal(kitchenDetail.order.lines[0].fulfilledQuantity, 16, 'fulfilled quantity is derived from centre acceptance, not the confirmed quantity');
+  const fulfilledKitchenBoard = await readJson(await request('/api/kitchen/hospital-orders?serviceDate=2026-11-13&status=fulfilled', { cookie: ownerCookieForOperations }));
+  const fulfilledKitchenOrder = fulfilledKitchenBoard.orders.find((order) => order.id === kitchenOrder.id);
+  assert.ok(fulfilledKitchenOrder);
+  assert.equal(fulfilledKitchenOrder.history.length, 8, 'assignment and three quantity stages for each centre are retained in the kitchen audit');
+  const cancellableKitchenOrderResponse = await post(ownerCookieForOperations, '/api/hospital-orders', { hospitalId: hospital.id, serviceDate: '2026-11-14', mealSlot: 'lunch', lines: [{ description: 'Assigned but not started', requestedQuantity: 4 }] });
+  const cancellableKitchenOrder = (await readJson(cancellableKitchenOrderResponse)).order;
+  assert.equal(cancellableKitchenOrderResponse.status, 201);
+  assert.equal((await post(ownerCookieForOperations, `/api/hospital-orders/${cancellableKitchenOrder.id}/confirm`, { reason: 'Confirm before cancellation test', lines: [{ lineId: cancellableKitchenOrder.lines[0].id, confirmedQuantity: 4 }] })).status, 200);
+  assert.equal((await request(`/api/kitchen/hospital-orders/${cancellableKitchenOrder.id}/assignments`, { method: 'PUT', cookie: ownerCookieForOperations, body: { reason: 'Assign before cancellation test', lines: [{ lineId: cancellableKitchenOrder.lines[0].id, centres: [{ centreId: centreA.id, quantity: 4 }] }] } })).status, 200);
+  const cancelledKitchen = await post(ownerCookieForOperations, `/api/hospital-orders/${cancellableKitchenOrder.id}/cancel`, { reason: 'Service cancelled before preparation' });
+  const cancelledKitchenBody = await readJson(cancelledKitchen);
+  assert.equal(cancelledKitchen.status, 200, cancelledKitchenBody.error);
+  assert.equal(cancelledKitchenBody.kitchenAssignmentsCancelled, 1);
+  assert.equal((await readJson(await request('/api/kitchen/hospital-orders?serviceDate=2026-11-14', { cookie: ownerCookieForOperations }))).orders.length, 0, 'cancelled assignments do not remain in the active kitchen queue');
+  assert.equal((await request(`/api/kitchen/centres/${centreA.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { active: false } })).status, 200, 'a centre can be deactivated when it has no in-progress allocation');
+  const orderDetail = await request(`/api/hospital-orders/${hospitalOrder.id}`, { cookie: ownerCookieForOperations });
+  const orderHistory = await readJson(orderDetail);
+  assert.deepEqual(orderHistory.history.map((event) => event.action), ['created', 'corrected', 'confirmed', 'corrected', 'fulfilled']);
+  assert.ok(orderHistory.history.every((event) => event.actorName && event.createdAt && event.reason));
+  const slotOrders = ['tea', 'breakfast', 'eveningTea', 'dinner'];
+  let cancelledTeaOrder;
+  for (const [index, mealSlot] of slotOrders.entries()) {
+    const created = await post(ownerCookieForOperations, '/api/hospital-orders', { hospitalId: hospital.id, serviceDate: '2026-11-12', mealSlot, lines: [{ description: `${mealSlot} request`, requestedQuantity: index + 1 }] });
+    const createdBody = await readJson(created);
+    assert.equal(created.status, 201, createdBody.error);
+    if (mealSlot === 'tea') {
+      const teaOrder = createdBody.order;
+      assert.equal((await post(ownerCookieForOperations, `/api/hospital-orders/${teaOrder.id}/confirm`, { reason: 'Tea quantity checked', lines: [{ lineId: teaOrder.lines[0].id, confirmedQuantity: 1 }] })).status, 200);
+      assert.equal((await post(ownerCookieForOperations, `/api/hospital-orders/${teaOrder.id}/cancel`, { reason: 'Ward cancelled tea service' })).status, 200, 'confirmed orders may be cancelled before fulfilment');
+      cancelledTeaOrder = teaOrder;
+    }
+  }
+  const cancelledInvoice = await post(ownerCookieForOperations, '/api/hospital-invoices', { hospitalId: hospital.id, periodStart: '2026-11-12', periodEnd: '2026-11-12', taxRate: 0, idempotencyKey: `cancelled-invoice-${randomUUID()}`, lines: [{ orderId: cancelledTeaOrder.id, orderLineId: cancelledTeaOrder.lines[0].id, quantity: 1, unitRate: 1 }] });
+  assert.equal(cancelledInvoice.status, 409, 'cancelled meal orders cannot enter billing');
+  const dailyOrders = await request(`/api/hospital-orders?hospitalId=${hospital.id}&serviceDate=2026-11-12`, { cookie: ownerCookieForOperations });
+  assert.deepEqual((await readJson(dailyOrders)).orders.map((order) => order.mealSlot).sort(), ['breakfast', 'dinner', 'eveningTea', 'lunch', 'tea'].sort());
   const hospitalInvoicePayload = { hospitalId: hospital.id, periodStart: '2026-11-12', periodEnd: '2026-11-12', taxRate: 0, idempotencyKey: `hospital-invoice-${randomUUID()}`, lines: [{ orderId: hospitalOrder.id, orderLineId: hospitalOrder.lines[0].id, quantity: 20, unitRate: 123.45 }] };
   const hospitalInvoiceResponse = await post(ownerCookieForOperations, '/api/hospital-invoices', hospitalInvoicePayload);
   const hospitalInvoiceBody = await readJson(hospitalInvoiceResponse);
@@ -183,7 +379,9 @@ async function main() {
   assert.equal(hospitalInvoice.lines[0].quantity, 20, 'invoice uses explicitly billed quantity, not confirmed quantity');
   assert.equal(hospitalInvoice.lines[0].unitRate, 123.45, 'invoice uses explicitly entered rate');
   assert.equal(hospitalInvoice.total, 2469);
-  const hospitalPayment = await post(ownerCookieForOperations, '/api/hospital-payments', { amount: 800, method: 'bank', idempotencyKey: `hospital-payment-${randomUUID()}`, allocations: [{ invoiceId: hospitalInvoice.id, amount: 800 }] });
+  const billedCorrection = await request(`/api/hospital-orders/${hospitalOrder.id}/quantities`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { reason: 'Not allowed after invoice', lines: [{ lineId: hospitalOrder.lines[0].id, requestedQuantity: 30, confirmedQuantity: 22 }] } });
+  assert.equal(billedCorrection.status, 409, 'invoiced source quantities must remain stable');
+  const hospitalPayment = await post(ownerCookieForOperations, '/api/hospital-payments', { accountId: bankAccount.id, amount: 800, method: 'bank', idempotencyKey: `hospital-payment-${randomUUID()}`, allocations: [{ invoiceId: hospitalInvoice.id, amount: 800 }] });
   assert.equal(hospitalPayment.status, 201);
   const hospitalInvoiceList = await request('/api/hospital-invoices', { cookie: ownerCookieForOperations });
   const savedHospitalInvoice = (await readJson(hospitalInvoiceList)).invoices.find((row) => row.id === hospitalInvoice.id);
@@ -203,12 +401,19 @@ async function main() {
   assert.equal(precisionInvoice.subtotal, 0.87, 'line extension uses integer paise');
   assert.equal(precisionInvoice.taxAmount, 0.11, 'explicit tax rate rounds precisely to paise');
   assert.equal(precisionInvoice.total, 0.98);
+  const invoicedQuantityCorrection = await request(`/api/hospital-orders/${precisionOrder.id}/quantities`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { reason: 'Invoiced source correction attempt', lines: [{ lineId: precisionOrder.lines[0].id, requestedQuantity: 2, confirmedQuantity: 2 }] } });
+  assert.equal(invoicedQuantityCorrection.status, 409, 'invoice source quantities are immutable in order management');
   const dishExport = await request('/api/export/dishes', { cookie: ownerCookieForOperations });
   assert.equal(dishExport.status, 200); assert.match(dishExport.headers.get('content-type'), /text\/csv/);
 
+  const purchasesPage = await request('/purchases', { cookie: ownerCookieForOperations });
+  assert.equal(purchasesPage.status, 200, 'the integrated PostgreSQL purchase screen is available to staff');
   const supplierResponse = await post(ownerCookieForOperations, '/api/suppliers', { name: `API Supplier ${randomUUID().slice(0, 6)}`, phone: '9876543210' });
   assert.equal(supplierResponse.status, 201);
   const supplier = (await readJson(supplierResponse)).supplier;
+  const supplierEdit = await request(`/api/suppliers/${supplier.id}`, { method: 'PATCH', cookie: ownerCookieForOperations, body: { contact: 'Updated contact' } });
+  assert.equal(supplierEdit.status, 200);
+  assert.equal((await readJson(supplierEdit)).supplier.contact, 'Updated contact');
   const purchasePayload = { supplierId: supplier.id, purchasedOn: '2026-11-12', idempotencyKey: `purchase-${randomUUID()}`, lines: [{ description: 'Rice', quantity: 2, unit: 'kg', unitRate: 100 }] };
   const purchaseResponse = await post(ownerCookieForOperations, '/api/purchases', purchasePayload);
   assert.equal(purchaseResponse.status, 201);
@@ -216,7 +421,7 @@ async function main() {
   assert.equal(purchase.total, 200);
   assert.equal((await post(ownerCookieForOperations, '/api/purchases', purchasePayload)).status, 200, 'purchase retry must be idempotent');
 
-  const paymentOne = { supplierId: supplier.id, amount: 150, method: 'bank', idempotencyKey: `supplier-payment-${randomUUID()}`, allocations: [{ purchaseId: purchase.id, amount: 150 }] };
+  const paymentOne = { supplierId: supplier.id, accountId: bankAccount.id, amount: 150, method: 'bank', idempotencyKey: `supplier-payment-${randomUUID()}`, allocations: [{ purchaseId: purchase.id, amount: 150 }] };
   const paymentTwo = { ...paymentOne, idempotencyKey: `supplier-payment-${randomUUID()}` };
   const concurrent = await Promise.all([post(ownerCookieForOperations, '/api/supplier-payments', paymentOne), post(ownerCookieForOperations, '/api/supplier-payments', paymentTwo)]);
   assert.deepEqual(concurrent.map((response) => response.status).sort(), [201, 409], 'purchase row locks must prevent concurrent over-allocation');
@@ -226,14 +431,51 @@ async function main() {
   assert.equal(ledgerResponse.status, 200);
   assert.equal((await readJson(ledgerResponse)).totals.outstanding, 50);
 
-  const expensePayload = { incurredOn: '2026-11-12', category: 'Utilities', amount: 125.5, method: 'cash', idempotencyKey: `expense-${randomUUID()}`, note: 'Test expense' };
+  const cashflowBeforeExpense = await readJson(await request('/api/cashbook', { cookie: ownerCookieForOperations }));
+  const expensePayload = { accountId: cashAccount.id, incurredOn: '2026-11-12', category: 'Utilities', amount: 125.5, method: 'cash', idempotencyKey: `expense-${randomUUID()}`, note: 'Test expense' };
   const expenseResponse = await post(ownerCookieForOperations, '/api/expenses', expensePayload);
   assert.equal(expenseResponse.status, 201);
   const expense = (await readJson(expenseResponse)).expense;
   assert.equal((await post(ownerCookieForOperations, '/api/expenses', expensePayload)).status, 200, 'expense retry must be idempotent');
+  const cashflowWithExpense = await readJson(await request('/api/cashbook', { cookie: ownerCookieForOperations }));
+  assert.equal(Number(cashflowWithExpense.summary.outflow), Number(cashflowBeforeExpense.summary.outflow) + 125.5, 'posted expense contributes to Cashbook outflow');
+  assert.equal((await post(ownerCookieForOperations, '/api/expenses', { ...expensePayload, idempotencyKey: `expense-${randomUUID()}`, accountId: bankAccount.id })).status, 400, 'invalid payment method to account mapping is rejected');
   assert.equal((await post(ownerCookieForOperations, `/api/expenses/${expense.id}/reversal`, { reason: 'Test expense correction' })).status, 200);
+  const cashflowAfterExpenseReversal = await readJson(await request('/api/cashbook', { cookie: ownerCookieForOperations }));
+  assert.equal(Number(cashflowAfterExpenseReversal.summary.outflow), Number(cashflowBeforeExpense.summary.outflow) + 125.5, 'cashflow retains the original expense as gross outflow');
+  assert.equal(Number(cashflowAfterExpenseReversal.summary.inflow), Number(cashflowBeforeExpense.summary.inflow) + 125.5, 'cashflow represents the expense reversal as a separate inflow');
   const expenses = await request('/api/expenses?includeReversed=true', { cookie: ownerCookieForOperations });
   assert.ok((await readJson(expenses)).expenses.some((row) => row.id === expense.id && row.reversalReason));
+
+  assert.equal((await request('/api/cashbook', { cookie: managerCookie })).status, 403, 'cashbook API requires its explicit view permission');
+  const cashbookBefore = await request('/api/cashbook', { cookie: ownerCookieForOperations });
+  const cashbookBeforeBody = await readJson(cashbookBefore);
+  assert.equal(cashbookBefore.status, 200, cashbookBeforeBody.error);
+  const baselineCashbookBalance = Number(cashbookBeforeBody.summary.balance);
+  const cashbookPayload = { direction: 'in', accountId: cashAccount.id, category: 'Owner investment', amount: 75.25, method: 'cash', occurredOn: '2026-11-12', note: 'E2E cashbook inflow', idempotencyKey: `cashbook-${randomUUID()}` };
+  const cashbookCreate = await post(ownerCookieForOperations, '/api/cashbook', cashbookPayload);
+  const cashbookCreateBody = await readJson(cashbookCreate);
+  assert.equal(cashbookCreate.status, 201, cashbookCreateBody.error);
+  const cashbookEntry = cashbookCreateBody.entry;
+  assert.equal((await post(ownerCookieForOperations, '/api/cashbook', cashbookPayload)).status, 200, 'manual cashbook retry must be idempotent');
+  const cashbookAfter = await request('/api/cashbook?q=E2E%20cashbook%20inflow', { cookie: ownerCookieForOperations });
+  const cashbookAfterBody = await readJson(cashbookAfter);
+  assert.equal(cashbookAfter.status, 200);
+  assert.equal(cashbookAfterBody.entries.length, 1, 'cashbook search should return the recorded source transaction');
+  assert.equal(Number(cashbookAfterBody.summary.balance), baselineCashbookBalance + 75.25);
+  const historicalCloseBeforeReversal = await readJson(await request('/api/cashbook/closing?date=2026-11-12', { cookie: ownerCookieForOperations }));
+  assert.equal((await post(ownerCookieForOperations, `/api/cashbook/${cashbookEntry.id}/reversal`, { reason: 'Correct E2E cashbook entry' })).status, 200);
+  const cashbookReversed = await request('/api/cashbook', { cookie: ownerCookieForOperations });
+  assert.equal(Number((await readJson(cashbookReversed)).summary.balance), baselineCashbookBalance, 'a reversal offsets the original while preserving the history');
+  const reversalActivity = await readJson(await request('/api/cashbook?q=Correct%20E2E%20cashbook%20entry', { cookie: ownerCookieForOperations }));
+  assert.equal(reversalActivity.entries.length, 1);
+  assert.equal(reversalActivity.entries[0].source, 'manual-reversal');
+  assert.notEqual(reversalActivity.entries[0].date, cashbookPayload.occurredOn, 'reversal is posted on its own date, not backdated to the original');
+  const historicalCloseAfterReversal = await readJson(await request('/api/cashbook/closing?date=2026-11-12', { cookie: ownerCookieForOperations }));
+  assert.equal(historicalCloseAfterReversal.accounts.find((item) => item.id === cashAccount.id).closingBalance,
+    historicalCloseBeforeReversal.accounts.find((item) => item.id === cashAccount.id).closingBalance,
+    'a later reversal does not rewrite the original day closing balance');
+  assert.equal((await request('/api/export/cashbook', { cookie: ownerCookieForOperations })).status, 200, 'cashbook CSV export is available');
 
   assert.equal((await post(ownerCookieForOperations, `/api/supplier-payments/${paymentId}/reversal`, { reason: 'Test supplier payment correction' })).status, 200);
   const purchaseReversal = await post(ownerCookieForOperations, `/api/purchases/${purchase.id}/reversal`, { reason: 'Test purchase correction' });
@@ -245,7 +487,7 @@ async function main() {
   const tooLarge = await fetch(`${baseUrl}/api/expenses`, { method: 'POST', headers: { Cookie: ownerCookieForOperations, 'Content-Type': 'application/json' }, body: largeBody, duplex: 'half' });
   assert.equal(tooLarge.status, 413);
 
-  console.log('Isolated HTTP workflow passed: permissions, hospitals, menu publication/public read, quantity confirmation, supplier purchase/payables/over-allocation/reversals, expense idempotency/reversal and body-size limits.');
+  console.log('Isolated HTTP workflow passed: permissions, hospital ordering and billing, split kitchen assignment/preparation/dispatch/acceptance/audit, menu publication/public read, supplier payables, cashbook accounts/transfers/closing/reversals, expenses and request-body limits.');
 }
 
 let failure;

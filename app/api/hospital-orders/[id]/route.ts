@@ -1,20 +1,21 @@
 import { db, currentUser, sameOrigin } from '@/lib/server/auth';
 import { hasPermission } from '@/lib/server/permissions';
 import { asRecord, jsonBodyLimited, optionalText, requiredText } from '@/lib/server/operations';
+import { hospitalOrderHistory, hospitalOrderSelect } from '@/lib/server/hospital-orders';
 import { jsonError, jsonOk } from '@/lib/server/http';
 
 type Context = { params: Promise<{ id: string }> };
-const selectOrder = `SELECT o.id,o.hospital_id AS "hospitalId",h.name AS "hospitalName",o.service_date::text AS "serviceDate",o.meal_slot AS "mealSlot",o.status,o.note,o.confirmed_at AS "confirmedAt",o.created_at AS "createdAt",o.updated_at AS "updatedAt",
-  COALESCE(json_agg(json_build_object('id',l.id,'dishId',l.dish_id,'description',l.description,'requestedQuantity',l.requested_quantity,'confirmedQuantity',l.confirmed_quantity) ORDER BY l.created_at,l.id) FILTER(WHERE l.id IS NOT NULL),'[]'::json) AS lines
-  FROM dinex_hospital_service_orders o JOIN dinex_hospitals h ON h.id=o.hospital_id LEFT JOIN dinex_hospital_service_order_lines l ON l.order_id=o.id`;
 
 export async function GET(_request: Request, { params }: Context) {
   const actor = await currentUser().catch(() => null);
   if (!actor || (!hasPermission(actor, 'hospitals.view') && !hasPermission(actor, 'catering.view'))) return jsonError('Hospital meal order access required.', 403);
   const { id } = await params;
   try {
-    const { rows } = await db().query(`${selectOrder} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
-    return rows[0] ? jsonOk({ order: rows[0] }) : jsonError('Hospital meal order not found.', 404);
+    const database = db();
+    const { rows } = await database.query(`${hospitalOrderSelect} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
+    if (!rows[0]) return jsonError('Hospital meal order not found.', 404);
+    const history = await hospitalOrderHistory(database, id);
+    return jsonOk({ order: rows[0], history });
   } catch (error) {
     console.error('Hospital meal order read failed:', error);
     return jsonError('Could not load hospital meal order.', 503);
@@ -68,7 +69,7 @@ export async function PATCH(request: Request, { params }: Context) {
     else await client.query('UPDATE dinex_hospital_service_orders SET updated_at=now() WHERE id=$1', [id]);
     const after = { note: note ?? order.rows[0].note, ...(lines ? { lines } : {}) };
     await client.query(`INSERT INTO dinex_hospital_order_events(order_id,actor_user_id,event_type,reason,changes) VALUES($1,$2,'corrected',$3,$4::jsonb)`, [id, actor.id, reason, JSON.stringify({ before, after })]);
-    const { rows } = await client.query(`${selectOrder} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
+    const { rows } = await client.query(`${hospitalOrderSelect} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
     await client.query('COMMIT');
     return jsonOk({ order: rows[0] });
   } catch (error) {

@@ -1,6 +1,7 @@
 import { db, currentUser, sameOrigin } from '@/lib/server/auth';
 import { hasPermission } from '@/lib/server/permissions';
 import { asRecord, jsonBodyLimited, mealSlots, offsetFrom, optionalText, pageResult, requiredText, validDate } from '@/lib/server/operations';
+import { hospitalOrderSelect } from '@/lib/server/hospital-orders';
 import { jsonError, jsonOk } from '@/lib/server/http';
 
 function normalizeLines(value: unknown) {
@@ -16,11 +17,6 @@ function normalizeLines(value: unknown) {
     return { dishId, description, quantity };
   });
 }
-
-const orderSelect = `SELECT o.id,o.hospital_id AS "hospitalId",h.name AS "hospitalName",o.service_date::text AS "serviceDate",o.meal_slot AS "mealSlot",o.status,o.note,
-  o.confirmed_at AS "confirmedAt",o.created_at AS "createdAt",o.updated_at AS "updatedAt",
-  COALESCE(json_agg(json_build_object('id',l.id,'dishId',l.dish_id,'description',l.description,'requestedQuantity',l.requested_quantity,'confirmedQuantity',l.confirmed_quantity) ORDER BY l.created_at,l.id) FILTER(WHERE l.id IS NOT NULL),'[]'::json) AS lines
-  FROM dinex_hospital_service_orders o JOIN dinex_hospitals h ON h.id=o.hospital_id LEFT JOIN dinex_hospital_service_order_lines l ON l.order_id=o.id`;
 
 export async function GET(request: Request) {
   const actor = await currentUser().catch(() => null);
@@ -38,13 +34,14 @@ export async function GET(request: Request) {
     clauses.push(`o.service_date=$${values.length}`);
   }
   if (status) {
-    if (!['draft','confirmed','cancelled'].includes(status)) return jsonError('Choose a valid hospital meal order status.', 400);
-    values.push(status); clauses.push(`o.status=$${values.length}`);
+    if (!['draft','confirmed','fulfilled','cancelled','eligible'].includes(status)) return jsonError('Choose a valid hospital meal order status.', 400);
+    if (status === 'eligible') clauses.push("o.status IN ('confirmed','fulfilled')");
+    else { values.push(status); clauses.push(`o.status=$${values.length}`); }
   }
   values.push(51, offset);
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   try {
-    const { rows } = await db().query(`${orderSelect} ${where} GROUP BY o.id,h.name ORDER BY o.service_date DESC,o.meal_slot,o.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`, values);
+    const { rows } = await db().query(`${hospitalOrderSelect} ${where} GROUP BY o.id,h.name ORDER BY o.service_date DESC,o.meal_slot,o.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`, values);
     const result = pageResult(rows, offset);
     return jsonOk({ orders: result.rows, hasMore: result.hasMore, nextOffset: result.nextOffset });
   } catch (error) {
@@ -80,7 +77,7 @@ export async function POST(request: Request) {
     const id = inserted.rows[0].id;
     for (const line of lines) await client.query(`INSERT INTO dinex_hospital_service_order_lines(order_id,dish_id,description,requested_quantity) VALUES($1,$2,$3,$4)`, [id, line.dishId, line.description, line.quantity]);
     await client.query(`INSERT INTO dinex_hospital_order_events(order_id,actor_user_id,event_type,reason,changes) VALUES($1,$2,'created','Hospital meal order recorded.',$3::jsonb)`, [id, actor.id, JSON.stringify({ lineCount: lines.length })]);
-    const { rows } = await client.query(`${orderSelect} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
+    const { rows } = await client.query(`${hospitalOrderSelect} WHERE o.id=$1 GROUP BY o.id,h.name`, [id]);
     await client.query('COMMIT');
     return jsonOk({ order: rows[0] }, 201);
   } catch (error) {

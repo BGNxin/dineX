@@ -19,6 +19,6 @@ Issue one hospital invoice for selected confirmed meal-order lines across a date
 
 ## UI and limitations
 
-The `/billing` page combines the existing individual-order billing panel with a hospital billing panel. The panel selects confirmed API orders, requires quantity/rate entry per line, requires an explicit tax rate, creates the invoice, records partial receipts and allows permitted reversals. It shows saved balances and payment history. The old ad hoc browser-local bill creator was removed from the billing route; legacy demo reports elsewhere remain identified separately.
+The `/billing` page combines the existing individual-order billing panel with a hospital billing panel. The panel selects confirmed API orders, requires quantity/rate entry per line, requires an explicit tax rate, creates the invoice, records partial receipts and allows permitted reversals. It shows saved balances and payment history. The prior browser-local bill creator was removed; the active billing and payment screens use PostgreSQL-backed records.
 
 There is no configured hospital rate schedule, automatic invoice eligibility, GST rule, invoice void/credit-note workflow, or hospital order editing screen integrated with the API. Staff must decide which lines and values to bill. Rate and tax policy remain business/accountant decisions. Demo data is local-only and clearly named; do not treat it as client data.
