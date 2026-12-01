@@ -46,9 +46,19 @@ export async function getUdhaar(pool: Pool, input: { query?: string | null; invo
       SELECT COALESCE(sum(balance) FILTER (WHERE balance>0),0)::float8 AS outstanding,
         count(*) FILTER (WHERE balance>0)::int AS "outstandingInvoices",
         count(DISTINCT customer_id) FILTER (WHERE balance>0)::int AS "customersWithDues",
-        COALESCE((SELECT sum(p.amount) FROM dinex_individual_payments p
-          WHERE p.status='posted'),0)::float8 AS "collectionsRecorded"
-      FROM invoice_balances`);
+        COALESCE((CASE WHEN $1::uuid IS NULL THEN (SELECT sum(p.amount) FROM dinex_individual_payments p WHERE p.status='posted')
+          ELSE (SELECT sum(a.amount) FROM dinex_individual_payment_allocations a
+            JOIN dinex_individual_payments p ON p.id=a.payment_id AND p.status='posted'
+            JOIN dinex_individual_order_invoices i ON i.id=a.invoice_id
+            JOIN dinex_individual_orders o ON o.id=i.order_id WHERE o.customer_id=$1
+              AND NOT EXISTS(SELECT 1 FROM dinex_individual_payment_reversals r WHERE r.payment_id=p.id))
+            + (SELECT sum(p.amount-COALESCE(allocated.amount,0)) FROM dinex_individual_payments p
+              LEFT JOIN LATERAL(SELECT sum(a.amount) AS amount FROM dinex_individual_payment_allocations a WHERE a.payment_id=p.id) allocated ON true
+              WHERE p.customer_id=$1 AND p.status='posted'
+                AND NOT EXISTS(SELECT 1 FROM dinex_individual_payment_reversals r WHERE r.payment_id=p.id))
+          END),0)::float8 AS "collectionsRecorded"
+      FROM invoice_balances
+      WHERE ($1::uuid IS NULL OR customer_id=$1)`, [requestedCustomerId]);
     const invoices = await client.query(`${invoiceBalanceCte}
       SELECT invoice_id AS id,'DM-INV-' || lpad(invoice_number::text,6,'0') AS reference,
         order_id AS "orderId",customer_id AS "customerId",customer_name AS customer,phone,

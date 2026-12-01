@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ClipboardList, FilePenLine, HandCoins, Phone, RotateCcw, Users } from 'lucide-react';
 import { Badge, Button, Card, Empty, Field, FlowIcon, PageHeader, Stat } from '@/components/ui';
 import { LoadingState } from '@/components/loading-state';
+import { CustomerPicker, type CustomerOption } from '@/components/customer-picker';
 import { hasUserPermission } from '@/lib/permissions';
 import { money } from '@/lib/data';
 import { useStore } from '@/lib/store';
@@ -70,6 +71,7 @@ export default function Udhaar() {
   const { sessionUser } = useStore();
   const [data, setData] = useState<UdhaarData | null>(null);
   const [query, setQuery] = useState('');
+  const [customer, setCustomer] = useState<CustomerOption | null>(null);
   const [offset, setOffset] = useState(0);
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -97,6 +99,7 @@ export default function Udhaar() {
     setError('');
     const params = new URLSearchParams({ invoiceOffset: String(offset), transactionOffset: String(offset) });
     if (query.trim()) params.set('q', query.trim());
+    if (customer) params.set('customerId', customer.id);
     void fetch(`/api/udhaar?${params}`, { cache: 'no-store', signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(await responseError(response));
@@ -115,7 +118,7 @@ export default function Udhaar() {
       })
       .finally(() => { if (currentRequest === requestId.current) setLoading(false); });
     return () => controller.abort();
-  }, [offset, query, reload]);
+  }, [offset, query, customer, reload]);
 
   const canRecord = hasUserPermission(sessionUser, 'payments.record');
   const canReverse = hasUserPermission(sessionUser, 'payments.reverse');
@@ -226,7 +229,7 @@ export default function Udhaar() {
     {error && <Card role="alert"><p className="error-note">{error}</p><Button variant="secondary" onClick={() => setReload((value) => value + 1)}>Try again</Button></Card>}
 
     <Card>
-      <div className="toolbar"><h2>Pending collections</h2><input className="search-standalone" aria-label="Search customer, phone or invoice" placeholder="Search name, phone or invoice..." value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); setData(null); }}/></div>
+      <div className="toolbar"><h2>Pending collections</h2><div className="form-grid"><CustomerPicker label="Filter by customer" selected={customer} onSelect={(value) => { setCustomer(value); setOffset(0); setData(null); }} placeholder="Find customer by name or phone"/><input className="search-standalone" aria-label="Search invoice or ledger description" placeholder="Search invoice or description..." value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); setData(null); }}/></div></div>
       {loading && !data && <LoadingState label="Loading customer balances and ledger history…" variant="menu" count={3}/>}
       {!loading && !error && data?.invoices.length === 0 && <Empty title="No outstanding invoices" description="Issued invoices with an unpaid balance will appear here."/>}
       <div className="record-grid">

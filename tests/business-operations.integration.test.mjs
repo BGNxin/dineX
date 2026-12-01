@@ -141,6 +141,18 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
       assert.equal(result.rows[0].present, true);
     });
 
+    await t.test('mess customer phone identity migration is repeatable and unique across Indian formats', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261201_customer_phone_identity.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const phone = `98${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`;
+      const inserted = await admin.query(`INSERT INTO dinex_mess_customers(display_name,phone)
+        VALUES('Phone identity test',$1) RETURNING id,phone_normalized`, [phone]);
+      assert.equal(inserted.rows[0].phone_normalized, `+91${phone}`);
+      await assert.rejects(admin.query(`INSERT INTO dinex_mess_customers(display_name,phone)
+        VALUES('Phone identity duplicate',$1)`, [`+91 ${phone.slice(0,5)} ${phone.slice(5)}`]), { code: '23505' });
+    });
+
     await t.test('hospital kitchen migration is repeatable and stage constraints preserve quantity order', async () => {
       const migrationSql = await readFile(resolve('db/migrations/20261125_hospital_kitchen_operations.sql'), 'utf8');
       await admin.query(migrationSql);

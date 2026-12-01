@@ -35,3 +35,13 @@
 button:focus-visible,.btn:focus-visible{outline:3px solid rgba(49,182,156,.42);outline-offset:2px}
 button:active:not(:disabled),.btn:active:not(:disabled){transform:translateY(1px)}
 button:disabled,.btn[aria-disabled='true']{opacity:.5;cursor:not-allowed;box-shadow:none}
+
+/* Keep native form controls legible and consistent across operational modules. */
+select{appearance:none;-webkit-appearance:none;max-width:100%;padding-right:42px;background-color:#fff;background-image:linear-gradient(45deg,transparent 50%,#64827f 50%),linear-gradient(135deg,#64827f 50%,transparent 50%);background-position:calc(100% - 17px) 19px,calc(100% - 12px) 19px;background-size:5px 5px,5px 5px;background-repeat:no-repeat;text-overflow:ellipsis}
+select:disabled{background-color:#f3f7f6;color:#839390;cursor:not-allowed}
+select option{color:var(--ink);background:#fff}
+input[type=file]{display:block;min-width:0;width:100%;min-height:48px;padding:7px;border:1px dashed #b9d8cf;border-radius:11px;background:#f8fbfa;color:#536b6d;font-size:12px}
+input[type=file]::file-selector-button{min-height:32px;margin:0 10px 0 0;padding:7px 11px;border:1px solid #d1e8df;border-radius:8px;background:#eaf7f1;color:#087d79;font:700 11px 'DM Sans',Arial,sans-serif;cursor:pointer;transition:background-color .15s,border-color .15s}
+input[type=file]::file-selector-button:hover{background:#dff2e9;border-color:#afd8c9}
+input[type=file]:focus-visible{outline:3px solid rgba(49,182,156,.35);outline-offset:2px}
+@media(max-width:650px){select{background-position:calc(100% - 16px) 19px,calc(100% - 11px) 19px}}

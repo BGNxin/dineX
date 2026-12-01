@@ -58,11 +58,17 @@ export async function listOrders(pool: Pool, filters: { source?: string | null; 
   return { orders: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE, nextOffset: offset + PAGE_SIZE };
 }
 
-export async function listInvoices(pool: Pool, filters: { query?: string | null; offset?: number }) {
+export async function listInvoices(pool: Pool, filters: { query?: string | null; customerId?: string | null; offset?: number }) {
   const values: unknown[] = [];
   const query = filters.query?.trim().slice(0, 100);
-  const where = query ? `WHERE (o.customer_name_snapshot ILIKE $1 ESCAPE '\\' OR o.order_number::text ILIKE $1 ESCAPE '\\')` : '';
-  if (query) values.push(`%${query.replace(/[\\%_]/g, '\\$&')}%`);
+  const clauses: string[] = [];
+  if (query) { values.push(`%${query.replace(/[\\%_]/g, '\\$&')}%`); clauses.push(`(o.customer_name_snapshot ILIKE $${values.length} ESCAPE '\\' OR o.order_number::text ILIKE $${values.length} ESCAPE '\\')`); }
+  if (filters.customerId) {
+    if (!uuidPattern.test(filters.customerId)) throw new Error('Choose a valid mess customer.');
+    values.push(filters.customerId);
+    clauses.push(`o.customer_id=$${values.length}::uuid`);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const offset = Number.isSafeInteger(filters.offset) && (filters.offset ?? 0) > 0 ? Math.min(filters.offset!, 100000) : 0;
   values.push(PAGE_SIZE + 1, offset);
   const { rows } = await pool.query(`SELECT i.id,i.invoice_number,'DM-INV-' || lpad(i.invoice_number::text,6,'0') AS number,

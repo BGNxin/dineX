@@ -60,17 +60,20 @@ try{
   const firstCustomerName=`Integration ${randomUUID().slice(0,8)}`;
   const firstCustomer=await post(ownerCookie,'/api/customers',{name:firstCustomerName,phone:number});
   assert.equal(firstCustomer.status,201);const customer=(await read(firstCustomer)).customer;ids.customers.push(customer.id);
+  const tooShortPhoneSearch=await check(`/api/customers?q=${encodeURIComponent(number.slice(3,7))}`,{headers:staffHeaders(ownerCookie)});assert.equal(tooShortPhoneSearch.status,200);assert.equal((await read(tooShortPhoneSearch)).customers.length,0,'phone suggestions start after five entered phone digits');
+  const phoneSuggestions=await read(await check(`/api/customers?q=${encodeURIComponent(number.slice(3,8))}`,{headers:staffHeaders(ownerCookie)}));assert.ok(phoneSuggestions.customers.some((match)=>match.id===customer.id),'five digit phone prefix finds the persisted customer');
+  const nameSuggestions=await read(await check(`/api/customers?q=${encodeURIComponent(firstCustomerName.slice(0,3))}`,{headers:staffHeaders(ownerCookie)}));assert.ok(nameSuggestions.customers.some((match)=>match.id===customer.id),'name prefix finds the persisted customer');
   const possibleNameDuplicate=await post(ownerCookie,'/api/customers',{name:`  ${firstCustomerName.toLowerCase()}  `,phone:''});
   assert.equal(possibleNameDuplicate.status,409,'normalized name matches without phone require confirmation');
   const nameDuplicateBody=await read(possibleNameDuplicate);assert.equal(nameDuplicateBody.possibleMatches[0].id,customer.id);
   const separateByName=await post(ownerCookie,'/api/customers',{name:firstCustomerName.toLowerCase(),phone:'',confirmSeparateRecord:true,duplicateOfId:customer.id});
   assert.equal(separateByName.status,201);const nameDuplicateCustomer=(await read(separateByName)).customer;ids.customers.push(nameDuplicateCustomer.id);
   const possibleDuplicate=await post(ownerCookie,'/api/customers',{name:'Household member',phone:number});
-  assert.equal(possibleDuplicate.status,409,'same normalized phone should prompt before creating a second record');
+  assert.equal(possibleDuplicate.status,409,'same phone should prompt before creating a second record');
   const duplicateBody=await read(possibleDuplicate);assert.equal(duplicateBody.possibleMatches[0].id,customer.id);
-  const separate=await post(ownerCookie,'/api/customers',{name:'Different person',phone:number,confirmSeparateRecord:true,duplicateOfId:customer.id});
-  assert.equal(separate.status,201);const separateCustomer=(await read(separate)).customer;ids.customers.push(separateCustomer.id);
-  const duplicateRef=await pool.query('SELECT possible_duplicate_of FROM dinex_mess_customers WHERE id=$1',[separateCustomer.id]);assert.equal(duplicateRef.rows[0].possible_duplicate_of,customer.id);
+  const formattedDuplicate=await post(ownerCookie,'/api/customers',{name:'Different person',phone:`+91 ${number.slice(3,8)} ${number.slice(8)}`,confirmSeparateRecord:true,duplicateOfId:customer.id});
+  assert.equal(formattedDuplicate.status,409,'phone uniqueness cannot be overridden by a separate-record confirmation');
+  const phoneCount=await pool.query('SELECT count(*)::int AS count FROM dinex_mess_customers WHERE phone_normalized=$1',[number]);assert.equal(phoneCount.rows[0].count,1,'the database unique index retains one customer for the phone number');
 
   const restricted=await makeUser('manager',[]);
   assert.equal((await check('/api/orders',{headers:{Cookie:restricted.cookie}})).status,403,'manager role must not bypass missing order grants');
@@ -86,7 +89,7 @@ try{
   const correctionAudit=await pool.query(`SELECT event_type,reason,changes->'before' AS before_data,changes->'after' AS after_data FROM dinex_individual_order_status_history WHERE order_id=$1 AND event_type='corrected'`,[orderOne.id]);
   assert.equal(correctionAudit.rows.length,1);assert.equal(correctionAudit.rows[0].reason,'Wrong meal and date entered');assert.ok(correctionAudit.rows[0].before_data&&correctionAudit.rows[0].after_data);
 
-  const orderTwo=await createOrder(operations.cookie,separateCustomer.id,'Meal two',150);
+  const orderTwo=await createOrder(operations.cookie,nameDuplicateCustomer.id,'Meal two',150);
   const noPermissionInvoice=await post(restricted.cookie,`/api/orders/${orderTwo.id}/invoice`,{taxRate:0});assert.equal(noPermissionInvoice.status,403);
   const newProviderPayload={provider:'forged-provider',providerOrderId:randomUUID(),providerCustomerRef:randomUUID(),customerName:'Provider test',phone:'9876543210',serviceDate:'2026-11-12',mealSlot:'dinner',lines:[{description:'External meal',quantity:1,unitRate:30}]};
   const providerHeaders={Authorization:`Bearer ${providerToken}`,'Content-Type':'application/json'};
@@ -136,6 +139,9 @@ try{
   const sameKeyChanged=await post(operations.cookie,'/api/payments',{...payOne,amount:49,allocations:[{invoiceId:invoiceOne.id,amount:49}]});assert.equal(sameKeyChanged.status,409);
   const paymentList=await check('/api/payments',{headers:{Cookie:operations.cookie}}).then(read);
   const listedOne=paymentList.invoices.find((invoice)=>invoice.id===invoiceOne.id);assert.equal(listedOne.paid,150);assert.equal(listedOne.balance,50);
+  const customerInvoiceList=await check(`/api/payments?customerId=${customer.id}`,{headers:{Cookie:operations.cookie}}).then(read);
+  assert.ok(customerInvoiceList.invoices.some((invoice)=>invoice.id===invoiceOne.id));
+  assert.ok(customerInvoiceList.invoices.every((invoice)=>invoice.customer===firstCustomerName),'invoice customer filter returns only the selected operational customer');
   const listedAdvance=paymentList.payments.find((item)=>item.id===advance.id);assert.equal(listedAdvance.customerId,customer.id);assert.equal(listedAdvance.unallocatedAmount,10);
 
   const firstPaymentId=paymentBodies[0].payment.id;
@@ -151,6 +157,7 @@ try{
   const udhaarBefore=await check(`/api/udhaar?customerId=${customer.id}`,{headers:{Cookie:operations.cookie}});assert.equal(udhaarBefore.status,200);
   const udhaarBeforeBody=await read(udhaarBefore);const openInvoice=udhaarBeforeBody.invoices.find((invoice)=>invoice.id===invoiceOne.id);
   assert.equal(openInvoice.balance,80);assert.equal(openInvoice.customerId,customer.id);assert.ok(openInvoice.reference);assert.ok(openInvoice.actorName);
+  assert.equal(udhaarBeforeBody.summary.outstanding,80,'customer-filtered summary is scoped to that customer');
   assert.ok(udhaarBeforeBody.transactions.some((entry)=>entry.kind==='invoice'&&entry.direction==='debit'&&entry.sourceId===invoiceOne.id&&entry.actorName));
   assert.ok(udhaarBeforeBody.transactions.some((entry)=>entry.kind==='credit-note'&&entry.direction==='credit'&&entry.actorName));
   const collectionPayload={accountId:bankAccountId,customerId:customer.id,amount:25,method:'upi',reference:`counter-${randomUUID().slice(0,8)}`,note:'Counter collection for part of the open invoice',idempotencyKey:`udhaar-${randomUUID()}`,allocations:[{invoiceId:invoiceOne.id,amount:25}]};
@@ -163,6 +170,7 @@ try{
   assert.equal((await post(operations.cookie,'/api/udhaar',{...collectionPayload,idempotencyKey:`udhaar-${randomUUID()}`,amount:1,allocations:[{invoiceId:randomUUID(),amount:1}]})).status,404,'collection cannot target a missing invoice');
   const udhaarAfter=await check(`/api/udhaar?customerId=${customer.id}`,{headers:{Cookie:operations.cookie}}).then(read);
   assert.equal(udhaarAfter.invoices.find((invoice)=>invoice.id===invoiceOne.id).balance,55,'ledger balance derives from saved allocation');
+  assert.equal(udhaarAfter.summary.collectionsRecorded-udhaarBeforeBody.summary.collectionsRecorded,25,'customer collections summary increases by this persisted collection');
   const collectionTransaction=udhaarAfter.transactions.find((entry)=>entry.sourceId===collectionBody.payment.id&&entry.kind==='collection');
   assert.equal(collectionTransaction.direction,'credit');assert.equal(collectionTransaction.amount,25);assert.equal(collectionTransaction.reference,collectionPayload.reference);assert.ok(collectionTransaction.actorName);
   const completeUdhaar=await check('/api/udhaar',{headers:{Cookie:operations.cookie}}).then(read);
