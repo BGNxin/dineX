@@ -32,7 +32,12 @@ export async function GET(request: Request) {
       FROM dinex_catering_fulfillment_events e LEFT JOIN dinex_users u ON u.id=e.actor_user_id WHERE e.fulfillment_id=ANY($1::uuid[]) ORDER BY e.created_at DESC,e.id DESC`, [fulfillmentIds]) : { rows: [] };
     const events = new Map<string, unknown[]>();
     for (const event of history.rows) events.set(event.fulfillmentId, [...(events.get(event.fulfillmentId) ?? []), event]);
-    return jsonOk({ items: page.rows.map((row) => ({ ...row, history: events.get(row.fulfillmentId) ?? [] })), hasMore: page.hasMore, nextOffset: page.nextOffset });
+    const assignmentRows = fulfillmentIds.length ? await pool.query(`SELECT a.fulfillment_id AS "fulfillmentId",a.id AS "assignmentId",a.centre_id AS "centreId",c.name AS "centreName",a.planned_quantity AS "plannedQuantity",a.prepared_quantity AS "preparedQuantity",a.dispatched_quantity AS "dispatchedQuantity",a.accepted_quantity AS "acceptedQuantity"
+      FROM dinex_catering_fulfillment_assignments a JOIN dinex_kitchen_centres c ON c.id=a.centre_id WHERE a.fulfillment_id=ANY($1::uuid[]) AND a.active ORDER BY c.name`, [fulfillmentIds]) : { rows: [] };
+    const assignments = new Map<string, unknown[]>();
+    for (const assignment of assignmentRows.rows) assignments.set(assignment.fulfillmentId, [...(assignments.get(assignment.fulfillmentId) ?? []), assignment]);
+    const activeCentres = await pool.query('SELECT id,name FROM dinex_kitchen_centres WHERE active ORDER BY name');
+    return jsonOk({ items: page.rows.map((row) => ({ ...row, history: events.get(row.fulfillmentId) ?? [], assignments: assignments.get(row.fulfillmentId) ?? [] })), centres: activeCentres.rows, hasMore: page.hasMore, nextOffset: page.nextOffset });
   } catch (error) {
     console.error('Catering kitchen queue failed:', error);
     return jsonError('Could not load catering kitchen work.', 503);

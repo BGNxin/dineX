@@ -11,7 +11,8 @@ type Context = { params: Promise<{ id: string }> };
 const paymentSelect = `SELECT p.id,'CAT-PAY-'||lpad(p.payment_number::text,6,'0') AS reference,p.amount::text AS amount,p.method,
   p.reference AS "externalReference",p.note,p.occurred_on::text AS "occurredOn",p.status,p.posted_at AS "postedAt",u.display_name AS "postedByName",
   COALESCE((SELECT sum(a.amount) FROM dinex_catering_payment_allocations a WHERE a.payment_id=p.id),0)::text AS "allocatedAmount",
-  CASE WHEN p.status='posted' THEN p.amount-COALESCE((SELECT sum(a.amount) FROM dinex_catering_payment_allocations a WHERE a.payment_id=p.id),0) ELSE 0 END::text AS "availableAdvance",
+  CASE WHEN p.status='posted' THEN p.amount-COALESCE((SELECT sum(a.amount) FROM dinex_catering_payment_allocations a WHERE a.payment_id=p.id),0)-COALESCE((SELECT sum(r.amount) FROM dinex_catering_refunds r WHERE r.payment_id=p.id AND r.invoice_id IS NULL),0) ELSE 0 END::text AS "availableAdvance",
+  COALESCE((SELECT sum(r.amount) FROM dinex_catering_refunds r WHERE r.payment_id=p.id),0)::text AS "refundedAmount",
   EXISTS(SELECT 1 FROM dinex_catering_payment_reversals r WHERE r.payment_id=p.id) AS reversed,
   (SELECT r.reason FROM dinex_catering_payment_reversals r WHERE r.payment_id=p.id) AS "reversalReason"
   FROM dinex_catering_payments p LEFT JOIN dinex_users u ON u.id=p.posted_by`;
@@ -21,7 +22,8 @@ async function readPayment(client: Pool | PoolClient, paymentId: string) {
   if (!payment.rows[0]) return null;
   const allocations = await client.query(`SELECT a.id,a.invoice_id AS "invoiceId",'CAT-INV-'||lpad(i.invoice_number::text,6,'0') AS "invoiceReference",a.amount::text AS amount,a.created_at AS "createdAt",u.display_name AS "createdByName"
     FROM dinex_catering_payment_allocations a JOIN dinex_catering_invoices i ON i.id=a.invoice_id LEFT JOIN dinex_users u ON u.id=a.created_by WHERE a.payment_id=$1 ORDER BY a.created_at,a.id`, [paymentId]);
-  return { ...payment.rows[0], allocations: allocations.rows };
+  const refunds = await client.query(`SELECT r.id,'CAT-REF-'||lpad(r.refund_number::text,6,'0') AS reference,r.invoice_id AS "invoiceId",r.amount::text AS amount,r.method,r.occurred_on::text AS "occurredOn",r.reason,r.created_at AS "createdAt",u.display_name AS "actorName" FROM dinex_catering_refunds r LEFT JOIN dinex_users u ON u.id=r.actor_user_id WHERE r.payment_id=$1 ORDER BY r.created_at DESC`, [paymentId]);
+  return { ...payment.rows[0], allocations: allocations.rows, refunds: refunds.rows };
 }
 
 export async function GET(_request: Request, { params }: Context) {
@@ -34,14 +36,17 @@ export async function GET(_request: Request, { params }: Context) {
     const payments = await Promise.all(rows.rows.map((row) => readPayment(db(), row.id)));
     const [invoiceSummary, paymentSummary] = await Promise.all([
       db().query(`SELECT COALESCE(sum(i.total-COALESCE(c.amount,0)),0)::text AS invoiced,
-        COALESCE(sum(GREATEST(i.total-COALESCE(c.amount,0)-COALESCE(a.amount,0),0)),0)::text AS outstanding
+        COALESCE(sum(GREATEST(i.total-COALESCE(c.amount,0)-COALESCE(a.amount,0)+COALESCE(r.amount,0),0)),0)::text AS outstanding
         FROM dinex_catering_invoices i
         LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_credit_notes WHERE invoice_id=i.id) c ON true
         LEFT JOIN LATERAL(SELECT sum(x.amount) AS amount FROM dinex_catering_payment_allocations x JOIN dinex_catering_payments p ON p.id=x.payment_id WHERE x.invoice_id=i.id AND p.status='posted') a ON true
+        LEFT JOIN LATERAL(SELECT sum(x.amount) AS amount FROM dinex_catering_refunds x WHERE x.invoice_id=i.id) r ON true
         WHERE i.booking_id=$1`, [id]),
-      db().query(`SELECT COALESCE(sum(p.amount) FILTER(WHERE p.status='posted'),0)::text AS collected,
-        COALESCE(sum(p.amount-COALESCE(a.amount,0)) FILTER(WHERE p.status='posted'),0)::text AS advance
-        FROM dinex_catering_payments p LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_payment_allocations WHERE payment_id=p.id) a ON true WHERE p.booking_id=$1`, [id]),
+      db().query(`SELECT COALESCE(sum(p.amount-COALESCE(r.amount,0)) FILTER(WHERE p.status='posted'),0)::text AS collected,
+        COALESCE(sum(p.amount-COALESCE(a.amount,0)-COALESCE(ur.amount,0)) FILTER(WHERE p.status='posted'),0)::text AS advance
+        FROM dinex_catering_payments p LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_payment_allocations WHERE payment_id=p.id) a ON true
+        LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_refunds WHERE payment_id=p.id) r ON true
+        LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_refunds WHERE payment_id=p.id AND invoice_id IS NULL) ur ON true WHERE p.booking_id=$1`, [id]),
     ]);
     return jsonOk({ payments: payments.filter(Boolean), balances: { ...invoiceSummary.rows[0], ...paymentSummary.rows[0] } });
   } catch (error) {
@@ -118,10 +123,11 @@ async function verifyAllocations(client: PoolClient, bookingId: string, allocati
   if (invoices.rowCount !== ids.length) throw new Error('Allocations must refer to issued invoices for this booking.');
   for (const item of allocations) {
     const invoice = invoices.rows.find((row) => row.id === item.invoiceId);
-    const balance = await client.query(`SELECT GREATEST(i.total-COALESCE(c.amount,0)-COALESCE(a.amount,0),0)::text AS outstanding
+      const balance = await client.query(`SELECT GREATEST(i.total-COALESCE(c.amount,0)-COALESCE(a.amount,0)+COALESCE(r.amount,0),0)::text AS outstanding
       FROM dinex_catering_invoices i
       LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_credit_notes WHERE invoice_id=i.id) c ON true
-      LEFT JOIN LATERAL(SELECT sum(x.amount) AS amount FROM dinex_catering_payment_allocations x JOIN dinex_catering_payments p ON p.id=x.payment_id WHERE x.invoice_id=i.id AND p.status='posted') a ON true WHERE i.id=$1`, [item.invoiceId]);
+      LEFT JOIN LATERAL(SELECT sum(x.amount) AS amount FROM dinex_catering_payment_allocations x JOIN dinex_catering_payments p ON p.id=x.payment_id WHERE x.invoice_id=i.id AND p.status='posted') a ON true
+      LEFT JOIN LATERAL(SELECT sum(amount) AS amount FROM dinex_catering_refunds WHERE invoice_id=i.id) r ON true WHERE i.id=$1`, [item.invoiceId]);
     if (!invoice || item.amountPaise > amountPaise(balance.rows[0]?.outstanding, 'Invoice outstanding', true)) throw new Error('An allocation cannot exceed its invoice outstanding balance.');
   }
 }

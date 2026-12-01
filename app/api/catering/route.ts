@@ -6,7 +6,7 @@ import { jsonError, jsonOk } from '@/lib/server/http';
 const selectBooking = `SELECT id, 'CAT-'||booking_number::text AS reference,
   party_name AS "partyName",contact_name AS "contactName",phone,email,event_date::text AS "eventDate",
   meal_slot AS "mealSlot",COALESCE((SELECT array_agg(s.meal_slot ORDER BY array_position(ARRAY['tea','breakfast','lunch','eveningTea','dinner'],s.meal_slot)) FROM dinex_catering_booking_slots s WHERE s.booking_id=dinex_catering_bookings.id),ARRAY[meal_slot]) AS "mealSlots",
-  guest_count AS "guestCount",menu_notes AS "menuNotes",status,
+  guest_count AS "guestCount",menu_notes AS "menuNotes",venue_address AS "venueAddress",venue_state_code AS "venueStateCode",recipient_gstin AS "recipientGstin",recipient_state_code AS "recipientStateCode",status,
   created_at AS "createdAt",updated_at AS "updatedAt"
   FROM dinex_catering_bookings`;
 const slots = ['tea','breakfast','lunch','eveningTea','dinner'];
@@ -18,12 +18,22 @@ function input(body: Record<string, unknown>) {
   if (!Number.isSafeInteger(guestCount) || guestCount < 1 || guestCount > 100000) throw new Error('Guest count must be a whole number from 1 to 100000.');
   const email = optionalText(body.email, 'Email', 254);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
+  const venueStateCode = optionalText(body.venueStateCode, 'Event venue state code', 2) || null;
+  if (venueStateCode && !/^\d{2}$/.test(venueStateCode)) throw new Error('Event venue state code must contain two digits.');
+  const recipientGstin = optionalText(body.recipientGstin, 'Recipient GSTIN', 15).toUpperCase();
+  const recipientStateCode = optionalText(body.recipientStateCode, 'Recipient state code', 2) || null;
+  if (recipientStateCode && !/^\d{2}$/.test(recipientStateCode)) throw new Error('Recipient state code must contain two digits.');
+  if (recipientGstin && (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(recipientGstin) || recipientGstin.slice(0,2) !== recipientStateCode)) throw new Error('Recipient GSTIN must be valid and match the recipient state code.');
   return {
     partyName: requiredText(body.partyName, 'Party or organization name', 160, 2),
     contactName: requiredText(body.contactName, 'Contact name', 120, 2),
     phone: requiredText(body.phone, 'Phone', 40, 5), email,
     eventDate: validDate(body.eventDate, 'Event date'), mealSlot: mealSlots[0], mealSlots,
     guestCount, menuNotes: typeof body.menuNotes === 'undefined' ? '' : requiredText(body.menuNotes, 'Menu notes', 2000, 0),
+    venueAddress: optionalText(body.venueAddress, 'Event venue address', 500),
+    venueStateCode,
+    recipientGstin,
+    recipientStateCode,
   };
 }
 
@@ -58,8 +68,8 @@ export async function POST(request: Request) {
     if (!auth.rows[0]?.active || auth.rows[0].deleted_at || auth.rows[0].auth_version!==actor.authVersion || !hasPermission({ ...actor, role: auth.rows[0].role, permissions: auth.rows[0].permissions },'catering.create')) { await client.query('ROLLBACK'); return jsonError('Catering booking permission is no longer active.',403); }
     const existing = await client.query(`SELECT b.id,b.request_hash FROM dinex_catering_bookings b WHERE b.idempotency_key=$1`,[key]);
     if (existing.rows[0]) { if (existing.rows[0].request_hash!==hash) { await client.query('ROLLBACK'); return jsonError('Idempotency key was already used for another booking.',409); } const record=await client.query(`${selectBooking} WHERE id=$1`,[existing.rows[0].id]); await client.query('COMMIT'); return jsonOk({booking:record.rows[0]},200); }
-    const inserted = await client.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,email,event_date,meal_slot,guest_count,menu_notes,idempotency_key,request_hash,created_by,updated_by)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id`,[data.partyName,data.contactName,data.phone,data.email,data.eventDate,data.mealSlot,data.guestCount,data.menuNotes,key,hash,actor.id]);
+    const inserted = await client.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,email,event_date,meal_slot,guest_count,menu_notes,venue_address,venue_state_code,recipient_gstin,recipient_state_code,idempotency_key,request_hash,created_by,updated_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15) RETURNING id`,[data.partyName,data.contactName,data.phone,data.email,data.eventDate,data.mealSlot,data.guestCount,data.menuNotes,data.venueAddress,data.venueStateCode,data.recipientGstin,data.recipientStateCode,key,hash,actor.id]);
     const id=inserted.rows[0].id;
     for (const mealSlot of data.mealSlots) await client.query('INSERT INTO dinex_catering_booking_slots(booking_id,meal_slot) VALUES($1,$2)',[id,mealSlot]);
     await client.query(`INSERT INTO dinex_catering_booking_events(booking_id,actor_user_id,action,reason,changes) VALUES($1,$2,'created','Catering booking recorded.',$3::jsonb)`,[id,actor.id,JSON.stringify({after:data})]);

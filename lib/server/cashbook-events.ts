@@ -54,6 +54,10 @@ export const cashbookEvents = `WITH events AS (
     p.occurred_on,p.posted_at,u.display_name,(p.status='reversed'),p.account_id,a.name,p.payment_number
   FROM dinex_catering_payments p LEFT JOIN dinex_users u ON u.id=p.posted_by LEFT JOIN dinex_cashbook_accounts a ON a.id=p.account_id
   UNION ALL
+  SELECT 'catering-refund:'||r.id,p.id,'catering-refund','out','Catering refund',r.amount::numeric,r.method,
+    'CAT-REF-'||lpad(r.refund_number::text,6,'0'),r.reason,r.occurred_on,r.created_at,u.display_name,false,r.account_id,a.name,r.refund_number
+  FROM dinex_catering_refunds r JOIN dinex_catering_payments p ON p.id=r.payment_id LEFT JOIN dinex_users u ON u.id=r.actor_user_id LEFT JOIN dinex_cashbook_accounts a ON a.id=r.account_id
+  UNION ALL
   SELECT 'catering-reversal:'||r.id,p.id,'catering-reversal','out','Catering collection reversal',p.amount::numeric,p.method,
     'CAT-PAY-'||lpad(p.payment_number::text,6,'0')||'-REV','Catering collection reversal: '||r.reason,
     r.created_at::date,r.created_at,u.display_name,false,p.account_id,a.name,p.payment_number

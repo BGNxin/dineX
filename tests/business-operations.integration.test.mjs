@@ -92,6 +92,55 @@ test('hospital, menu, supplier payable and expense schema integration', { skip: 
       assert.deepEqual(retained.rows[0],{invoices:1,reversals:1,audit_events:1});
     });
 
+    await t.test('catering terms, GST snapshots, refunds and centre routing migration are repeatable and guarded', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261201_catering_terms_tax_refunds_routing.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const booking = await admin.query(`INSERT INTO dinex_catering_bookings(party_name,contact_name,phone,event_date,meal_slot,guest_count,venue_state_code,recipient_gstin,recipient_state_code,idempotency_key,request_hash,created_by)
+        VALUES('Terms Test Event','Test Contact','9876543210',current_date+2,'lunch',10,'27','27ABCDE1234F1Z5','27','terms-booking-key','terms-hash',$1) RETURNING id`,[actorId]);
+      const bookingId=booking.rows[0].id;
+      await admin.query(`UPDATE dinex_catering_bookings SET status='confirmed' WHERE id=$1`,[bookingId]);
+      const quote=await admin.query(`INSERT INTO dinex_catering_quotes(booking_id,revision,status,subtotal,tax_amount,total,tax_note,terms,valid_until,cancellation_terms,cancellation_fee_amount,cancellation_fee_tax_amount,idempotency_key,request_hash,created_by)
+        VALUES($1,1,'accepted',100,18,118,'GST treatment confirmed','payment due in 15 days',current_date+1,'Cancellation within one day charges the agreed fee',25,4.5,'terms-quote-key','terms-quote-hash',$2) RETURNING id`,[bookingId,actorId]);
+      await admin.query(`INSERT INTO dinex_catering_booking_slots(booking_id,meal_slot) VALUES($1,'lunch')`,[bookingId]);
+      const dish=await admin.query(`INSERT INTO dinex_dishes(name,category,unit_rate) VALUES('GST catering line','Lunch',10) RETURNING id`);
+      const line=await admin.query(`INSERT INTO dinex_catering_quote_lines(quote_id,line_number,dish_id,meal_slot,item_name,quantity,unit_rate,tax_amount,line_total,tax_treatment,sac_code,tax_rate_percent,cgst_amount,sgst_amount,igst_amount)
+        VALUES($1,1,$2,'lunch','GST catering line',10,10,18,118,'taxable','996334',18,9,9,0) RETURNING id`,[quote.rows[0].id,dish.rows[0].id]);
+      const fulfilment=await admin.query(`INSERT INTO dinex_catering_fulfillments(booking_id,quote_line_id,planned_quantity) VALUES($1,$2,10) RETURNING id`,[bookingId,line.rows[0].id]);
+      const centre=await admin.query(`INSERT INTO dinex_kitchen_centres(name,created_by) VALUES('Terms Test Centre',$1) RETURNING id`,[actorId]);
+      await admin.query(`INSERT INTO dinex_catering_fulfillment_assignments(fulfillment_id,centre_id,planned_quantity,created_by,updated_by) VALUES($1,$2,6,$3,$3)`,[fulfilment.rows[0].id,centre.rows[0].id,actorId]);
+      const centreTwo=await admin.query(`INSERT INTO dinex_kitchen_centres(name,created_by) VALUES('Terms Test Centre Two',$1) RETURNING id`,[actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_catering_fulfillment_assignments(fulfillment_id,centre_id,planned_quantity,created_by,updated_by) VALUES($1,$2,5,$3,$3)`,[fulfilment.rows[0].id,centreTwo.rows[0].id,actorId]),/Centre assignment quantities exceed/);
+      const account=await admin.query(`INSERT INTO dinex_cashbook_accounts(name,account_type,bank_name,created_by) VALUES('Terms Test Bank','bank','Terms Test Bank',$1) RETURNING id`,[actorId]);
+      const invoice=await admin.query(`INSERT INTO dinex_catering_invoices(booking_id,quote_id,subtotal,tax_amount,total,due_date,supply_date,idempotency_key,request_hash,issued_by)
+        VALUES($1,$2,100,18,118,current_date+15,current_date+2,'terms-invoice-key','terms-invoice-hash',$3) RETURNING id`,[bookingId,quote.rows[0].id,actorId]);
+      await admin.query(`INSERT INTO dinex_catering_invoice_lines(invoice_id,quote_line_id,meal_slot,item_name,billed_quantity,unit_rate,tax_amount,line_total,tax_treatment,sac_code,tax_rate_percent,cgst_amount,sgst_amount,igst_amount)
+        VALUES($1,$2,'lunch','GST catering line',10,10,18,118,'taxable','996334',18,9,9,0)`,[invoice.rows[0].id,line.rows[0].id]);
+      const payment=await admin.query(`INSERT INTO dinex_catering_payments(booking_id,amount,method,account_id,occurred_on,idempotency_key,request_hash,posted_by)
+        VALUES($1,118,'bank',$2,current_date,'terms-payment-key','terms-payment-hash',$3) RETURNING id`,[bookingId,account.rows[0].id,actorId]);
+      const batch=await admin.query(`INSERT INTO dinex_catering_payment_allocation_batches(payment_id,idempotency_key,request_hash,created_by) VALUES($1,'terms-allocation-key','terms-allocation-hash',$2) RETURNING id`,[payment.rows[0].id,actorId]);
+      await admin.query(`INSERT INTO dinex_catering_payment_allocations(payment_id,invoice_id,batch_id,amount,created_by) VALUES($1,$2,$3,118,$4)`,[payment.rows[0].id,invoice.rows[0].id,batch.rows[0].id,actorId]);
+      await admin.query(`INSERT INTO dinex_catering_refunds(payment_id,booking_id,invoice_id,amount,method,account_id,occurred_on,reason,idempotency_key,request_hash,actor_user_id)
+        VALUES($1,$2,$3,20,'bank',$4,current_date,'Partial customer refund','terms-refund-key','terms-refund-hash',$5)`,[payment.rows[0].id,bookingId,invoice.rows[0].id,account.rows[0].id,actorId]);
+      await assert.rejects(admin.query(`INSERT INTO dinex_catering_refunds(payment_id,booking_id,invoice_id,amount,method,account_id,occurred_on,reason,idempotency_key,request_hash,actor_user_id)
+        VALUES($1,$2,$3,99,'bank',$4,current_date,'Refund beyond allocated amount','terms-refund-over-key','terms-refund-over-hash',$5)`,[payment.rows[0].id,bookingId,invoice.rows[0].id,account.rows[0].id,actorId]),/Refund exceeds/);
+      const balance=await admin.query(`SELECT (i.total-COALESCE((SELECT sum(c.amount) FROM dinex_catering_credit_notes c WHERE c.invoice_id=i.id),0)-COALESCE((SELECT sum(a.amount) FROM dinex_catering_payment_allocations a JOIN dinex_catering_payments p ON p.id=a.payment_id WHERE a.invoice_id=i.id AND p.status='posted'),0)+COALESCE((SELECT sum(r.amount) FROM dinex_catering_refunds r WHERE r.invoice_id=i.id),0))::numeric AS outstanding FROM dinex_catering_invoices i WHERE i.id=$1`,[invoice.rows[0].id]);
+      assert.equal(Number(balance.rows[0].outstanding),20);
+      await assert.rejects(admin.query(`UPDATE dinex_catering_payments SET status='reversed' WHERE id=$1`,[payment.rows[0].id]),/Payments with refunds/);
+      await assert.rejects(admin.query(`UPDATE dinex_business_profile SET msme_classification='micro',udyam_registration_number='UDYAM-TEST-123',default_payment_due_days=50 WHERE id=1`),{code:'23514'});
+      const retained=await admin.query(`SELECT (SELECT count(*)::int FROM dinex_catering_refunds WHERE payment_id=$1) AS refunds,(SELECT count(*)::int FROM dinex_catering_fulfillment_assignments WHERE fulfillment_id=$2 AND active) AS assignments`,[payment.rows[0].id,fulfilment.rows[0].id]);
+      assert.deepEqual(retained.rows[0],{refunds:1,assignments:1});
+    });
+
+    await t.test('catering invoice acceptance date migration is additive and repeatable', async () => {
+      const migrationSql = await readFile(resolve('db/migrations/20261201_catering_invoice_acceptance_date.sql'), 'utf8');
+      await admin.query(migrationSql);
+      await admin.query(migrationSql);
+      const result = await admin.query(`SELECT EXISTS(SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='dinex_catering_invoices' AND column_name='acceptance_date') AS present`);
+      assert.equal(result.rows[0].present, true);
+    });
+
     await t.test('hospital kitchen migration is repeatable and stage constraints preserve quantity order', async () => {
       const migrationSql = await readFile(resolve('db/migrations/20261125_hospital_kitchen_operations.sql'), 'utf8');
       await admin.query(migrationSql);

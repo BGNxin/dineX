@@ -22,9 +22,16 @@ export async function PATCH(request: Request, { params }: Context) {
     if (!(await hasCurrentPermission(client, actor, 'catering.update'))) { await client.query('ROLLBACK'); return jsonError('Catering quote permission is no longer active.', 403); }
     const booking = await client.query('SELECT id,status FROM dinex_catering_bookings WHERE id=$1 FOR UPDATE', [id]);
     if (!booking.rows[0]) { await client.query('ROLLBACK'); return jsonError('Catering booking not found.', 404); }
-    const quote = await client.query('SELECT id,revision,status FROM dinex_catering_quotes WHERE id=$1 AND booking_id=$2 FOR UPDATE', [quoteId, id]);
+    const quote = await client.query('SELECT id,revision,status,valid_until FROM dinex_catering_quotes WHERE id=$1 AND booking_id=$2 FOR UPDATE', [quoteId, id]);
     if (!quote.rows[0]) { await client.query('ROLLBACK'); return jsonError('Catering quote not found.', 404); }
     if (quote.rows[0].status !== 'offered') { await client.query('ROLLBACK'); return jsonError('Only an offered quote can receive a decision.', 409); }
+    const expiry = await client.query('SELECT current_date > $1::date AS expired', [quote.rows[0].valid_until]);
+    if (expiry.rows[0]?.expired) {
+      await client.query("UPDATE dinex_catering_quotes SET status='expired',decided_by=$2,decision_reason='Quote validity elapsed before client decision.',decided_at=now() WHERE id=$1", [quoteId, actor.id]);
+      await client.query(`INSERT INTO dinex_catering_financial_events(booking_id,entity_type,entity_id,actor_user_id,action,reason,changes) VALUES($1,'quote',$2,$3,'expired','Quote expired before the client decision was recorded.',$4::jsonb)`, [id,quoteId,actor.id,JSON.stringify({validUntil:quote.rows[0].valid_until})]);
+      await client.query('COMMIT');
+      return jsonError('This quote has expired and cannot be accepted. Issue a new revision.', 409);
+    }
     if (['cancelled', 'completed'].includes(booking.rows[0].status)) { await client.query('ROLLBACK'); return jsonError('A cancelled or completed booking cannot accept a quote decision.', 409); }
     if (decision === 'accepted') {
       const competing = await client.query("SELECT 1 FROM dinex_catering_quotes WHERE booking_id=$1 AND status='accepted'", [id]);
