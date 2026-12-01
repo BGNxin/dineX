@@ -6,7 +6,7 @@ Record one-time individual mess orders while keeping online customer accounts an
 
 ## Screens and journeys
 
-- `/orders`: create a staff order by selecting an operational customer (or adding the minimum customer details needed), service date, one of Tea/Breakfast/Lunch/Evening Tea/Dinner, and dish/custom-dish lines with positive quantities and entered rates. Review the total and save.
+- `/orders`: create a staff order by selecting an operational customer (or adding the minimum customer details needed), service date, one of Tea/Breakfast/Lunch/Evening Tea/Dinner, and dish/custom-dish lines with positive quantities and entered rates. Customer suggestions search PostgreSQL by name after two characters and by phone after five digits. Review the total and save.
 - `/orders`: view staff and provider orders together; source is explicit and filterable. Hospital invoices remain in the existing hospital billing workflow and are not recast as individual orders.
 - `/cloud-kitchen`: process the shared individual-order queue regardless of source. Status actions apply to the same persisted order.
 - `/billing`: review eligible individual orders and explicitly issue invoices. Payment posting and invoice balances are separate from the existing hospital billing behavior.
@@ -43,7 +43,7 @@ Order detail should be printable with source, customer display, service date/slo
 - `POST /api/orders`: authenticated staff order creation; server derives actor/source and calculates totals.
 - `PATCH /api/orders/:id`: authorized correction before preparation and invoicing, with reason and before/after audit event.
 - `PATCH /api/orders/:id/status`: authorized lifecycle transition; cancellation requires `orders.cancel`, a reason and append-only event.
-- `GET/POST /api/customers`: minimal staff operational customer lookup/creation with normalized-phone and normalized-name duplicate warnings and explicit separate-record confirmation; no automatic merge and no public endpoint.
+- `GET/POST /api/customers`: minimal staff operational customer lookup/creation. Phone numbers are normalized to a unique database identity; a number already in use cannot be confirmed as a separate record. Similar names prompt staff to select the existing customer or explicitly confirm a separate person. Records are never merged automatically; this is not a public endpoint.
 - `POST /api/integrations/orders`: provider-authenticated, idempotent intake; provider identity comes from server configuration, not the payload.
 - `POST /api/orders/:id/invoice`: explicit owner-authorized invoice issuance, never triggered by an order status transition.
 - `POST /api/payments`: post a payment with optional partial allocations or as a customer advance; enforce idempotency and available balances transactionally.

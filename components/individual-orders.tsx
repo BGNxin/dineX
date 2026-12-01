@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Card, Empty, Field, SectionTitle } from '@/components/ui';
+import { CustomerPicker, type CustomerOption } from '@/components/customer-picker';
 import { LoadingState } from '@/components/loading-state';
 import { money } from '@/lib/data';
 import { useStore } from '@/lib/store';
 import { hasUserPermission } from '@/lib/permissions';
 
-type Customer = { id: string; name: string; phone: string | null };
+type Customer = CustomerOption;
 type CanonicalDish = { id: string; name: string; localName: string; category: string; unitRate: number | null; active: boolean };
 type Line = { dishId: string; description: string; quantity: number; unitRate: number };
 type IndividualOrder = {
@@ -26,12 +27,11 @@ function localDate(){const now=new Date();return `${now.getFullYear()}-${String(
 export function IndividualOrders(){
   const {sessionUser}=useStore();
   const [dishes,setDishes]=useState<CanonicalDish[]>([]);const [dishError,setDishError]=useState('');
-  const [customers,setCustomers]=useState<Customer[]>([]);const [customerQuery,setCustomerQuery]=useState('');const [customersMore,setCustomersMore]=useState(false);const [customersOffset,setCustomersOffset]=useState(0);
   const [orders,setOrders]=useState<IndividualOrder[]>([]);const [ordersMore,setOrdersMore]=useState(false);const [ordersOffset,setOrdersOffset]=useState(0);
   const [ordersLoading,setOrdersLoading]=useState(true);
-  const [customerId,setCustomerId]=useState('');const [serviceDate,setServiceDate]=useState(localDate);const [mealSlot,setMealSlot]=useState('lunch');
+  const [selectedCustomer,setSelectedCustomer]=useState<Customer|null>(null);const customerId=selectedCustomer?.id??'';const [serviceDate,setServiceDate]=useState(localDate);const [mealSlot,setMealSlot]=useState('lunch');
   const [lines,setLines]=useState<Line[]>([{dishId:'',description:'',quantity:1,unitRate:0}]);const [editingId,setEditingId]=useState('');const [editReason,setEditReason]=useState('');
-  const [newCustomer,setNewCustomer]=useState(false);const [customerName,setCustomerName]=useState('');const [phone,setPhone]=useState('');const [possibleMatches,setPossibleMatches]=useState<Customer[]>([]);const [duplicateConfirmed,setDuplicateConfirmed]=useState('');
+  const [newCustomer,setNewCustomer]=useState(false);const [customerName,setCustomerName]=useState('');const [phone,setPhone]=useState('');const [possibleMatches,setPossibleMatches]=useState<Customer[]>([]);const [duplicateConfirmed,setDuplicateConfirmed]=useState('');const [phoneConflict,setPhoneConflict]=useState(false);
   const [cancelOrder,setCancelOrder]=useState<IndividualOrder|null>(null);const [cancelReason,setCancelReason]=useState('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [sourceFilter,setSourceFilter]=useState('');const [statusFilter,setStatusFilter]=useState('');const [dateFilter,setDateFilter]=useState('');const [mealSlotFilter,setMealSlotFilter]=useState('');const [orderQuery,setOrderQuery]=useState('');const [showArchived,setShowArchived]=useState(false);
@@ -48,10 +48,6 @@ export function IndividualOrders(){
     return()=>{active=false;};
   },[canCreate,canBrowseDishes]);
 
-  const loadCustomers=useCallback(async(query:string,offset=0,append=false)=>{
-    const data=await fetch(`/api/customers?q=${encodeURIComponent(query)}&offset=${offset}`,{cache:'no-store'}).then(responseJson);
-    setCustomers((current)=>append?[...current,...data.customers]:data.customers);setCustomersMore(data.hasMore);setCustomersOffset(data.nextOffset);
-  },[]);
   const loadOrders=useCallback(async(offset=0,append=false)=>{
     const params=new URLSearchParams({offset:String(offset)});if(showArchived)params.set('includeArchived','true');if(sourceFilter)params.set('source',sourceFilter);if(statusFilter)params.set('status',statusFilter);if(dateFilter)params.set('serviceDate',dateFilter);if(mealSlotFilter)params.set('mealSlot',mealSlotFilter);if(orderQuery.trim())params.set('q',orderQuery.trim());
     setOrdersLoading(true);
@@ -59,7 +55,6 @@ export function IndividualOrders(){
       setOrders((current)=>append?[...current,...data.orders]:data.orders);setOrdersMore(data.hasMore);setOrdersOffset(data.nextOffset);
     } finally { setOrdersLoading(false); }
   },[sourceFilter,statusFilter,dateFilter,mealSlotFilter,orderQuery,showArchived]);
-  useEffect(()=>{if(!canCreate)return;const timer=setTimeout(()=>{void loadCustomers(customerQuery,0).catch((reason)=>setError(reason.message));},250);return()=>clearTimeout(timer);},[customerQuery,loadCustomers,canCreate]);
   useEffect(()=>{const timer=setTimeout(()=>{void loadOrders(0).catch((reason)=>setError(reason.message));},150);return()=>clearTimeout(timer);},[loadOrders]);
 
   const subtotal=useMemo(()=>lines.reduce((sum,line)=>sum+(Number.isInteger(line.quantity)?line.quantity:0)*(Number.isFinite(line.unitRate)?line.unitRate:0),0),[lines]);
@@ -72,14 +67,14 @@ export function IndividualOrders(){
     try{
       const response=await fetch('/api/customers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:customerName,phone,...(confirmSeparate?{confirmSeparateRecord:true,duplicateOfId}:{})})});
       const body=await response.json().catch(()=>({}));
-      if(response.status===409&&Array.isArray(body.possibleMatches)){setPossibleMatches(body.possibleMatches);setDuplicateConfirmed('');return;}
+      if(response.status===409&&Array.isArray(body.possibleMatches)){setPossibleMatches(body.possibleMatches);setDuplicateConfirmed('');setPhoneConflict(/phone number/i.test(body.error||''));return;}
       if(!response.ok)throw new Error(body.error||'Could not save customer.');
-      await loadCustomers(customerQuery);setCustomerId(body.customer.id);setCustomerName('');setPhone('');setPossibleMatches([]);setDuplicateConfirmed('');setNewCustomer(false);setNotice('Customer saved for staff order selection.');
+      setSelectedCustomer(body.customer);setCustomerName('');setPhone('');setPossibleMatches([]);setDuplicateConfirmed('');setPhoneConflict(false);setNewCustomer(false);setNotice('Customer saved for staff order selection.');
     }catch(reason){setError(reason instanceof Error?reason.message:'Could not save customer.');}finally{setBusy(false);}
   };
 
-  const editOrder=(order:IndividualOrder)=>{setEditingId(order.id);setCustomerId(order.customer_id);setServiceDate(order.service_date);setMealSlot(order.meal_slot);setLines(order.lines.map((line)=>({dishId:line.dishId??'',description:line.description,quantity:line.quantity,unitRate:line.unitRate})));setEditReason('');setError('');setNotice('');window.scrollTo({top:0,behavior:'smooth'});};
-  const cancelEdit=()=>{setEditingId('');setEditReason('');setLines([{dishId:'',description:'',quantity:1,unitRate:0}]);};
+  const editOrder=(order:IndividualOrder)=>{setEditingId(order.id);setSelectedCustomer({id:order.customer_id,name:order.customer_name,phone:order.phone});setServiceDate(order.service_date);setMealSlot(order.meal_slot);setLines(order.lines.map((line)=>({dishId:line.dishId??'',description:line.description,quantity:line.quantity,unitRate:line.unitRate})));setEditReason('');setError('');setNotice('');window.scrollTo({top:0,behavior:'smooth'});};
+  const cancelEdit=()=>{setEditingId('');setEditReason('');setSelectedCustomer(null);setLines([{dishId:'',description:'',quantity:1,unitRate:0}]);};
   const saveOrder=async(event:React.FormEvent)=>{
     event.preventDefault();setBusy(true);setError('');setNotice('');
     try{
@@ -95,10 +90,10 @@ export function IndividualOrders(){
 
   return <div className="stack individual-orders">
     {canCreate&&<Card><SectionTitle title={editingId?'Correct individual mess order':'New individual mess order'} action={<Button type="button" variant="secondary" onClick={()=>{setNewCustomer((current)=>!current);setPossibleMatches([]);}}>{newCustomer?'Choose existing customer':'Add customer'}</Button>}/>
-      {newCustomer?<div className="form-grid customer-quick-add"><Field label="Customer name *"><input value={customerName} maxLength={120} onChange={(event)=>setCustomerName(event.target.value)}/></Field><Field label="Contact number (optional)"><input value={phone} maxLength={30} onChange={(event)=>setPhone(event.target.value)}/></Field><div className="button-row"><Button type="button" disabled={busy||customerName.trim().length<2} onClick={()=>void createCustomer()}>Check and save customer</Button></div>
-        {possibleMatches.length>0&&<div className="customer-duplicate-warning" role="alert"><b>Possible duplicate customer</b><p>DINEX will not merge records automatically. Select an existing person, or confirm that this is a different person with a similar name or contact number.</p>{possibleMatches.map((match)=><div className="button-row" key={match.id}><span>{match.name} · {match.phone||'No phone'}</span><Button type="button" variant="secondary" onClick={()=>{setCustomerId(match.id);setCustomerName('');setPhone('');setPossibleMatches([]);setNewCustomer(false);}}>Use this customer</Button><Button type="button" variant="ghost" onClick={()=>setDuplicateConfirmed(match.id)}>This is a different person</Button></div>)}{duplicateConfirmed&&<Button type="button" disabled={busy} onClick={()=>void createCustomer(true,duplicateConfirmed)}>Create separate customer record</Button>}</div>}
+      {newCustomer?<div className="form-grid customer-quick-add"><Field label="Customer name *"><input value={customerName} maxLength={120} onChange={(event)=>setCustomerName(event.target.value)}/></Field><Field label="Contact number (optional)"><input value={phone} maxLength={30} onChange={(event)=>setPhone(event.target.value)} placeholder="10-digit Indian or +country code"/></Field><div className="button-row"><Button type="button" disabled={busy||customerName.trim().length<2} onClick={()=>void createCustomer()}>Check and save customer</Button></div>
+        {possibleMatches.length>0&&<div className="customer-duplicate-warning" role="alert"><b>{phoneConflict?'Phone number already in use':'Possible duplicate customer'}</b><p>{phoneConflict?'Phone numbers are unique. Choose the existing customer; a second customer cannot use this number.':'DINEX will not merge records automatically. Select the existing person, or confirm this is a different person with a similar name.'}</p>{possibleMatches.map((match)=><div className="button-row" key={match.id}><span>{match.name} · {match.phone||'No phone'}</span><Button type="button" variant="secondary" onClick={()=>{setSelectedCustomer(match);setCustomerName('');setPhone('');setPossibleMatches([]);setPhoneConflict(false);setNewCustomer(false);}}>Use this customer</Button>{!phoneConflict&&<Button type="button" variant="ghost" onClick={()=>setDuplicateConfirmed(match.id)}>This is a different person</Button>}</div>)}{duplicateConfirmed&&!phoneConflict&&<Button type="button" disabled={busy} onClick={()=>void createCustomer(true,duplicateConfirmed)}>Create separate customer record</Button>}</div>}
       </div>:<form onSubmit={saveOrder}>
-        <div className="form-grid"><Field label="Search customers"><input value={customerQuery} onChange={(event)=>setCustomerQuery(event.target.value)} placeholder="Name or phone"/></Field><Field label="Customer *"><select required value={customerId} onChange={(event)=>setCustomerId(event.target.value)}><option value="">Select customer</option>{customers.map((customer)=><option value={customer.id} key={customer.id}>{customer.name}{customer.phone?` · ${customer.phone}`:''}</option>)}</select>{customersMore&&<Button type="button" variant="ghost" onClick={()=>void loadCustomers(customerQuery,customersOffset,true)}>Load more customers</Button>}</Field><Field label="Meal date *"><input type="date" required value={serviceDate} onChange={(event)=>setServiceDate(event.target.value)}/></Field><Field label="Meal slot *"><select value={mealSlot} onChange={(event)=>setMealSlot(event.target.value)}>{mealSlots.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field></div>
+        <div className="form-grid"><CustomerPicker label="Customer *" selected={selectedCustomer} onSelect={setSelectedCustomer}/><Field label="Meal date *"><input type="date" required value={serviceDate} onChange={(event)=>setServiceDate(event.target.value)}/></Field><Field label="Meal slot *"><select value={mealSlot} onChange={(event)=>setMealSlot(event.target.value)}>{mealSlots.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field></div>
         <div className="order-line-editor"><div className="order-line-heading"><b>Menu items or custom dishes</b><Button type="button" variant="secondary" onClick={()=>setLines((current)=>[...current,{dishId:'',description:'',quantity:1,unitRate:0}])}>Add line</Button></div>
           {dishError&&<p className="error-note" role="alert">The PostgreSQL dish catalogue could not be loaded: {dishError}</p>}
           {canBrowseDishes&&!dishes.length&&!dishError&&<p className="muted small">No active dishes are in the PostgreSQL catalogue yet. You can enter a custom dish below.</p>}

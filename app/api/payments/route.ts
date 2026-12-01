@@ -11,7 +11,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const pool = db();
     const [invoices, payments, summary] = await Promise.all([
-      listInvoices(pool, { query: url.searchParams.get('q'), offset: Number(url.searchParams.get('offset') ?? 0) }),
+      listInvoices(pool, { query: url.searchParams.get('q'), customerId: url.searchParams.get('customerId'), offset: Number(url.searchParams.get('offset') ?? 0) }),
       listPayments(pool, Number(url.searchParams.get('paymentsOffset') ?? 0)),
       pool.query(`SELECT count(*)::int AS invoices,
         COALESCE(sum(i.total-COALESCE(credits.amount,0)),0)::float8 AS invoiced,

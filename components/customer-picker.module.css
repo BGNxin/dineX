@@ -1,0 +1,19 @@
+.root { position: relative; display: grid; gap: 7px; min-width: 0; }
+.label { color: #405a60; font-size: 13px; font-weight: 650; }
+.input { width: 100%; min-height: 44px; border: 1px solid #d8e5e3; border-radius: 11px; background: #fff; color: #18343b; padding: 10px 13px; font: inherit; outline: none; }
+.input:focus { border-color: #139b88; box-shadow: 0 0 0 3px rgb(19 155 136 / 15%); }
+.selected { display: flex; align-items: center; gap: 10px; min-height: 54px; border: 1px solid #cbe6df; border-radius: 12px; background: #f6fcfa; padding: 8px 11px; }
+.avatar { display: grid; flex: 0 0 34px; width: 34px; height: 34px; place-items: center; border-radius: 50%; background: #e2f4ef; color: #087c71; font-weight: 750; }
+.selectedText,.optionText { display: grid; min-width: 0; gap: 2px; color: #19343b; }
+.selectedText b,.optionText b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.selectedText small,.optionText small { color: #75898e; font-size: 12px; }
+.change { margin-left: auto; border: 0; background: transparent; color: #087f74; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; padding: 8px; }
+.change:focus-visible,.option:focus-visible { outline: 3px solid #139b88; outline-offset: 2px; }
+.suggestions { position: absolute; z-index: 30; inset: calc(100% - 2px) 0 auto; overflow: hidden; border: 1px solid #d8e5e3; border-radius: 12px; background: #fff; box-shadow: 0 14px 34px rgb(21 53 59 / 16%); }
+.suggestions ul { max-height: 260px; overflow-y: auto; list-style: none; margin: 0; padding: 5px; }
+.option { display: flex; width: 100%; align-items: center; gap: 10px; border: 0; border-radius: 8px; background: #fff; padding: 9px; text-align: left; cursor: pointer; }
+.option:hover,.option[aria-selected="true"] { background: #eff9f6; }
+.message,.error { margin: 0; padding: 12px; color: #72868a; font-size: 13px; }
+.error { color: #b83d38; }
+.hint { margin: 0; color: #72868a; font-size: 12px; }
+@media (max-width: 600px) { .suggestions { max-width: calc(100vw - 36px); } }

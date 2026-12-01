@@ -5,9 +5,21 @@ import { matchesBearerToken, readLimitedJson } from '../lib/provider-auth.ts';
 import { hasPermission } from '../lib/server/permissions.ts';
 import { activeSuperAdminCountAfterChange, requireActiveSuperAdminCount, LastActiveSuperAdminError } from '../lib/server/user-administration.ts';
 import { lineTotal, parseLines, parseWeeklyMenuItems, validDate } from '../lib/server/operations.ts';
+import { customerPhoneSearchPrefix, normalizeMessCustomerPhone } from '../lib/customer-phone.ts';
 
 const customerId='7c91a411-174c-4c6d-8cc5-79547b3f4d83';
 const staffInput={customerId,customerName:'Demo Customer',serviceDate:'2026-11-12',mealSlot:'lunch',lines:[{dishId:'d3',description:'Veg Thali',quantity:2,unitRate:80},{description:'Custom fasting meal',quantity:1,unitRate:125.5}]};
+
+test('customer phone identity normalizes Indian formats and international numbers consistently',()=>{
+  assert.equal(normalizeMessCustomerPhone('98765 43210').normalized,'+919876543210');
+  assert.equal(normalizeMessCustomerPhone('+91 (98765) 43210').normalized,'+919876543210');
+  assert.equal(normalizeMessCustomerPhone('09876543210').normalized,'+919876543210');
+  assert.equal(normalizeMessCustomerPhone('+1 415 555 2671').normalized,'+14155552671');
+  assert.equal(normalizeMessCustomerPhone('').normalized,null);
+  assert.throws(()=>normalizeMessCustomerPhone('98765'),/10-digit/);
+  assert.equal(customerPhoneSearchPrefix('98765'),'+9198765');
+  assert.equal(customerPhoneSearchPrefix('9876'),null);
+});
 
 test('normalizes staff orders with safe paise arithmetic and line snapshots',()=>{
   const order=normalizeIndividualOrder(staffInput,'staff');

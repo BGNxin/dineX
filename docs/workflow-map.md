@@ -2,7 +2,87 @@
 
 This map covers DINEX hospital meal operations, staff-entered individual mess orders and normalized intake from an external ordering provider. Cloud/online customer accounts, carts, checkout and customer-facing history remain with the provider. Both individual order channels feed the same internal order, kitchen, billing and reporting flows. Operational status and payment status remain separate. Decisions such as hospital billable quantity and discrepancy approval must be configured from the institutional agreement.
 
-**Implementation status:** the diagrams describe target flows beyond the implemented parts. `/hospitals` and `/canteen` use PostgreSQL for hospital CRUD/status, all five daily meal slots, requested/confirmed/fulfilled quantities, correction history, fulfillment records and daily overview. `/billing` allows staff to select confirmed or fulfilled orders and manually enter each billed quantity, rate and tax rate; it supports invoice records, partial receipts and reversals. Kitchen centre assignment, preparation workflow, dispatch, delivery acceptance, agreements/rates, recurring hospital orders, post-fulfillment correction and invoice corrections remain unimplemented. Weekly menus support weekday scheduling, publication and public reads; the client’s actual menu is still pending. `/purchases` integrates suppliers, purchases and payable records. `/cashbook` integrates expense entry and reversals, manual inflows and source-linked customer/hospital/supplier payments. Individual orders, billing, payment allocations, Udhaar and basic operational/financial summaries use PostgreSQL-backed screens and APIs. Provider-specific connectivity still requires a selected provider contract and credentials. Catering bookings and inventory are not implemented. See [module status](modules/README.md) and the [backend audit snapshot](backend-audit.md) for the verified boundary and historical findings.
+## Cross-module handoff map
+
+The modules share PostgreSQL records through explicit relationships and API operations; a screen should not own a second copy of another module's balance or lifecycle. This diagram explains the intended ownership and handoffs, but an arrow alone does not prove that every UI path is fully integrated. The implementation-status notes below are authoritative; dashed arrows mark supporting/read paths or deferred work.
+
+```mermaid
+flowchart LR
+  Auth[Staff users and permissions] -. authorizes .-> Ops
+  Dishes[Dish catalogue] --> Menu[Weekly menu]
+  Menu --> Public[Public menu]
+  Menu -. canonical dish choices .-> Mess[Individual mess orders]
+  Menu -. dish choices .-> Hosp[Hospital orders]
+  Menu -. dish choices .-> Cater[Catering bookings and quotes]
+  HospOrg[Hospitals] --> Hosp
+  Hosp --> HospKitchen[Hospital kitchen assignment and fulfillment]
+  HospKitchen --> HospBill[Hospital invoice: manual quantities, rates and tax]
+  HospBill --> HospPay[Hospital receipts and allocations]
+  Customer[Operational mess customer] --> Mess
+  Provider[External ordering provider] -->|authenticated intake| Mess
+  Mess --> MessKitchen[Centre-neutral individual kitchen queue]
+  MessKitchen --> Review[Staff bill review]
+  Review -->|owner-authorized issue| Invoice[Individual invoice]
+  Invoice --> Pay[Individual payments and allocations]
+  Invoice --> Udhaar[Udhaar read model]
+  Pay --> Udhaar
+  Catering[Catering booking] --> Quote[Versioned quote and accepted terms]
+  Quote --> EventKitchen[Planned centre assignment and event fulfillment]
+  EventKitchen --> EventInvoice[Catering invoice]
+  EventInvoice --> EventPay[Collections, allocations, refunds and reversals]
+  Supplier[Supplier] --> Purchase[Completed purchase]
+  Purchase --> Payable[Supplier payable calculation]
+  Payable --> SupplierPay[Supplier payment allocation]
+  Expense[Expense posting and reversal] --> Cashbook
+  HospPay --> Cashbook[Cashbook account movements]
+  Pay --> Cashbook
+  EventPay --> Cashbook
+  SupplierPay --> Cashbook
+  Cashbook --> Reports[Reports and reconciliation views]
+  HospBill --> Reports
+  Invoice --> Reports
+  EventInvoice --> Reports
+  Purchase --> Reports
+  Profile[Business profile and settings] -. quote defaults and business details .-> Cater
+  Reports -. read summaries .-> Dashboard[Dashboard]
+  Inventory[Inventory: deferred] -. no automatic consumption link .-> HospKitchen
+```
+
+### Ownership and boundaries
+
+- **Dishes and weekly menu** own canonical dish records and date/weekday publication. Public menu is a read-only published projection; public visitors cannot create orders or customer accounts.
+- **Hospitals, individual mess, and catering** have separate order/booking records and separate billing workflows. Hospital invoices require staff-confirmed quantities, rates, and tax. Individual orders require an explicit bill review and owner-authorized invoice issue. Catering has its own quote, acceptance, fulfillment, and invoice records.
+- **Invoices, payments, allocations, refunds, and reversals** remain separate records. An invoice is an amount owed; a payment records money received. Udhaar is a derived view over individual invoices and allocations, not a second ledger.
+- **Purchases and expenses** post to their own source modules. Supplier payable is derived from purchases and supplier payment allocations. Persisted receipts, supplier payments, expense postings, transfers, and reversals contribute through source-linked Cashbook entries; they are not duplicated as manually re-entered cash movements.
+- **Reports and dashboard** read from source module data and do not become owners of operational totals. Inventory consumption automation and centre routing for individual orders are not implemented.
+
+**Implementation status:** diagrams below distinguish implemented flows from planned ones. `/hospitals` and `/canteen` use PostgreSQL for hospital CRUD/status, all five daily meal slots, requested/confirmed/fulfilled quantities, correction history, fulfillment records and daily overview. `/billing` requires manual billed quantities, rates and explicit tax amounts per invoice; partial receipts and reversals are distinct. `/cloud-kitchen` supports hospital centre assignment, preparation, dispatch and acceptance. Weekly menus, individual orders, Udhaar, supplier/purchase operations, expense posting/reversal and cashbook summaries use PostgreSQL-backed screens and APIs within their module limits. Event `/catering` supports expiring quote versions with accepted cancellation terms, manually entered GST treatment/amounts, owner-controlled service or cancellation invoices and due dates, collections/allocations/refunds/reversals/credit notes, and planned centre assignments. Catering report cards show current totals, not date-historical reconciliation. Inventory is deferred; automatic tax classification/rates, provider-specific live connectivity, hospital agreements/rates, per-centre catering progress, comprehensive historical reports and bank reconciliation remain incomplete. See [module status](modules/README.md) and the [backend audit snapshot](backend-audit.md) for historical findings.
+
+## Event catering booking
+
+```mermaid
+flowchart LR
+  A[Staff records party, contact, event date, one or more slots and guest count] --> B[Requested booking and venue saved to PostgreSQL]
+  B --> C[Versioned expiring quote: dish/custom line, quantity, rate, manually confirmed GST treatment and amount, cancellation terms]
+  C --> D{Client decision recorded by staff}
+  D -->|Accepted| E[Accepted commercial terms and kitchen plan per quote line]
+  D -->|Rejected or withdrawn| C
+  E --> F{Cancelled before invoice/kitchen progress?}
+  F -->|Yes| X[Audit cancellation and retain agreed charge]
+  X --> Y{Agreed fee greater than zero?}
+  Y -->|Yes| Z[Owner confirms tax treatment, supply date and due date; cancellation invoice issued]
+  Y -->|No| H[No cancellation invoice]
+  F -->|No| G[Centre assignment and aggregate kitchen progress with audit]
+  G --> H[Owner-authorized service invoice action]
+  H --> I[Manually confirm every billed quantity, rate and tax amount]
+  I --> J[Invoice: amount owed]
+  J --> K[Separately posted collection]
+  K --> L[Advance or explicit invoice allocation]
+  L --> M[Outstanding derived from invoices, allocations, credits and refunds]
+  M --> N[Owner refund, credit note or payment reversal with audit]
+```
+
+Event catering remains independent of hospital meal-slot service orders. DINEX validates manually entered tax math and state-based components but does not decide whether a supply is taxable or which rate/SAC applies. Refunds are posted separately against an advance or a payment allocation; no refund is inferred from cancellation. Centre assignments record planned distribution only; preparation, dispatch and acceptance remain quote-line totals. GST rates, supply classification and MSME acceptance facts must be confirmed with the business accountant.
 
 ## Hospital catering: meal request to payment
 
@@ -66,6 +146,8 @@ flowchart TD
 ```
 
 Provider accounts, cart, checkout and customer history remain external. Duplicate webhook retries return the existing canonical order; they do not create another kitchen ticket or invoice. Order, invoice and payment states remain independent. Payment reversals and invoice credit notes append actor/reason records. Provider settlement remains separate until its contract is confirmed. Kitchen centre assignment/routing is deferred; the current queue does not imply which of the two centres owns an order. Hospital orders continue through their independent hospital workflow.
+
+For staff-entered mess sales, the linked operational flow is **Customer → Order → Review bill → Issue invoice → Record payment/allocate → Customer balance**. Customer phone numbers are normalized and unique in PostgreSQL. Staff can select an existing customer using name suggestions (from two characters) or phone suggestions (from five digits); the order stores the customer relationship and line snapshots. The bill review is an in-screen draft only. An owner-authorized staff action separately issues the invoice, which records the amount owed; payment is never implied by order completion or invoice issuance. Udhaar and invoice search use the same customer identity and derive balances from persisted allocations, reversals and credit notes.
 
 ## Supplier purchase and stock
 

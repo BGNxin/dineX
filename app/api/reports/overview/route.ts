@@ -32,6 +32,17 @@ export async function GET(request: Request) {
       result.hospitalOperations = rows[0];
     }
 
+    if (reportAccess || hasPermission(actor, 'catering.view')) {
+      const { rows } = await pool.query(`SELECT count(*)::int AS bookings,
+        count(*) FILTER(WHERE status='requested')::int AS requested,
+        count(*) FILTER(WHERE status='confirmed')::int AS confirmed,
+        count(*) FILTER(WHERE status='completed')::int AS completed,
+        count(*) FILTER(WHERE status='cancelled')::int AS cancelled,
+        COALESCE(sum(guest_count) FILTER(WHERE status IN ('requested','confirmed')),0)::int AS guests
+        FROM dinex_catering_bookings WHERE event_date=$1`, [today]);
+      result.cateringBookings = rows[0];
+    }
+
     if (reportAccess || hasPermission(actor, 'orders.view') || hasPermission(actor, 'kitchen.view')) {
       const { rows } = await pool.query(`SELECT count(*)::int AS orders,
         count(*) FILTER(WHERE status IN ('New','Accepted','Preparing','Ready','Dispatched'))::int AS active,
@@ -73,6 +84,36 @@ export async function GET(request: Request) {
           AND NOT EXISTS(SELECT 1 FROM dinex_individual_payment_reversals r WHERE r.payment_id=p.id)) paid ON true
         LEFT JOIN LATERAL(SELECT sum(c.amount) AS amount FROM dinex_individual_invoice_credit_notes c WHERE c.invoice_id=i.id) credits ON true`);
       result.billing = { individual: rows[0] };
+    }
+
+    if (reportAccess || hasPermission(actor, 'billing.view') || hasPermission(actor, 'payments.view')) {
+      const { rows } = await pool.query(`WITH invoice_values AS (
+          SELECT i.id,i.total-COALESCE(credit.amount,0) AS net_total,
+            GREATEST(i.total-COALESCE(credit.amount,0)-COALESCE(allocated.amount,0)+COALESCE(refund.amount,0),0) AS outstanding
+          FROM dinex_catering_invoices i
+          LEFT JOIN LATERAL(SELECT sum(c.amount) AS amount FROM dinex_catering_credit_notes c WHERE c.invoice_id=i.id) credit ON true
+          LEFT JOIN LATERAL(SELECT sum(a.amount) AS amount FROM dinex_catering_payment_allocations a JOIN dinex_catering_payments p ON p.id=a.payment_id WHERE a.invoice_id=i.id AND p.status='posted') allocated ON true
+          LEFT JOIN LATERAL(SELECT sum(r.amount) AS amount FROM dinex_catering_refunds r WHERE r.invoice_id=i.id) refund ON true
+        ), payment_values AS (
+          SELECT p.id,p.amount-COALESCE(refund.amount,0) AS amount,
+            COALESCE(allocation.amount,0)-COALESCE(allocated_refund.amount,0) AS allocated,
+            p.amount-COALESCE(allocation.amount,0)-COALESCE(advance_refund.amount,0) AS advances
+          FROM dinex_catering_payments p
+          LEFT JOIN LATERAL(SELECT sum(a.amount) AS amount FROM dinex_catering_payment_allocations a WHERE a.payment_id=p.id) allocation ON true
+          LEFT JOIN LATERAL(SELECT sum(r.amount) AS amount FROM dinex_catering_refunds r WHERE r.payment_id=p.id) refund ON true
+          LEFT JOIN LATERAL(SELECT sum(r.amount) AS amount FROM dinex_catering_refunds r WHERE r.payment_id=p.id AND r.invoice_id IS NOT NULL) allocated_refund ON true
+          LEFT JOIN LATERAL(SELECT sum(r.amount) AS amount FROM dinex_catering_refunds r WHERE r.payment_id=p.id AND r.invoice_id IS NULL) advance_refund ON true
+          WHERE p.status='posted'
+        )
+        SELECT (SELECT count(*)::int FROM invoice_values) AS invoices,
+          COALESCE((SELECT sum(net_total) FROM invoice_values),0)::text AS invoiced,
+          COALESCE((SELECT sum(i.total) FROM dinex_catering_invoices i),0)::text AS grossInvoiced,
+          COALESCE((SELECT sum(c.amount) FROM dinex_catering_credit_notes c),0)::text AS credits,
+          COALESCE((SELECT sum(amount) FROM payment_values),0)::text AS collected,
+          COALESCE((SELECT sum(allocated) FROM payment_values),0)::text AS allocated,
+          COALESCE((SELECT sum(advances) FROM payment_values),0)::text AS advances,
+          COALESCE((SELECT sum(outstanding) FROM invoice_values),0)::text AS outstanding`);
+      result.cateringFinance = rows[0];
     }
 
     if (reportAccess || hasPermission(actor, 'purchases.view')) {

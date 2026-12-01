@@ -21,7 +21,7 @@ export const permissionGroups = [
     ['billing.view', 'View invoices'], ['billing.create', 'Issue invoices'], ['billing.credit_note', 'Issue credit notes'],
   ] },
   { module: 'Payments and ledgers', permissions: [
-    ['payments.view', 'View payments and balances'], ['payments.record', 'Record payments'], ['payments.reverse', 'Reverse payments'],
+    ['payments.view', 'View payments and balances'], ['payments.record', 'Record payments'], ['payments.reverse', 'Reverse payments'], ['payments.refund', 'Refund catering collections'],
   ] },
   { module: 'Cashbook', permissions: [
     ['cashbook.view', 'View cashbook'], ['cashbook.create', 'Record cashbook entries'], ['cashbook.update', 'Correct cashbook entries'],
@@ -50,7 +50,7 @@ export const permissionGroups = [
 
 export type Permission = typeof permissionGroups[number]['permissions'][number][0];
 export const allPermissions = new Set<string>(permissionGroups.flatMap((group) => group.permissions.map(([key]) => key)));
-export const ownerControlledPermissions = new Set<string>(['billing.create', 'billing.credit_note', 'payments.reverse']);
+export const ownerControlledPermissions = new Set<string>(['billing.create', 'billing.credit_note', 'payments.reverse', 'payments.refund']);
 export const navPermissions: Record<string, Permission> = {
   '/dashboard': 'dashboard.view', '/hospitals': 'hospitals.view', '/canteen': 'hospitals.view', '/catering': 'catering.view',
   '/cloud-kitchen': 'kitchen.view', '/orders': 'orders.view', '/billing': 'billing.view', '/udhaar': 'payments.view',

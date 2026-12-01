@@ -6,7 +6,7 @@ Show customer credit created by issued individual-order invoices, collect partia
 
 ## Screens and workflow
 
-- `/udhaar` lists outstanding issued invoices, customer contact details, invoice/service references, applied credits and the current unpaid invoice balance.
+- `/udhaar` lists outstanding issued invoices, customer contact details, invoice/service references, applied credits and the current unpaid invoice balance. Staff can filter by a PostgreSQL customer suggestion (name prefix or at least five phone digits) and separately search invoice/ledger text; summary, invoices and transaction history are scoped consistently to the selected customer.
 - Staff with `payments.record` can record a cash, UPI, bank or other collection. A collection must be allocated to one or more invoices for the selected customer, and allocation totals must equal the receipt. Partial collections are supported.
 - The server generates a payment number and timestamp, stores the description, optional external reference and responsible staff user, and persists the receipt and allocations in one transaction through the existing individual-payment service.
 - Authorized users with `billing.credit_note` can correct an issued invoice by adding a reasoned credit note. The source invoice remains intact.

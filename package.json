@@ -16,6 +16,7 @@
     "db:migrate": "node --env-file=.env.local scripts/db-migrate.mjs",
     "db:seed": "node --env-file=.env.local scripts/db-seed.mjs",
     "db:seed:demo": "node --env-file-if-exists=.env.local scripts/db-seed-demo.mjs",
+    "db:seed:upcoming-menu": "node --env-file-if-exists=.env.local scripts/db-seed-upcoming-menu.mjs",
     "db:clean:demo": "node --env-file-if-exists=.env.local scripts/db-clean-demo.mjs"
   },
   "dependencies": {
